@@ -160,7 +160,6 @@ db.getConnection((err, conn) => {
         conn.query("ALTER TABLE orders ADD COLUMN payment_method VARCHAR(50) DEFAULT 'Cash / Counter'", () => {});
         conn.query("ALTER TABLE orders ADD COLUMN items_summary TEXT NULL", () => {});
 
-        // Replace old 6 sample items with ELTEO'S official 61-item menu if not yet updated
         conn.query('SELECT COUNT(*) AS cnt FROM menu', (qErr, rows) => {
             if (!qErr && rows && rows[0].cnt <= 6) {
                 conn.query('DELETE FROM menu', () => {
@@ -422,7 +421,7 @@ app.put('/api/orders/:id/status', (req, res) => {
     });
 });
 
-// PayMongo Online Checkout Endpoint (Includes QRPh, GCash, Maya, Card)
+// PayMongo Online Checkout Endpoint
 app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const { items, table_number } = req.body;
     const tableNum = Math.min(99, Math.max(1, parseInt(table_number, 10) || 1));
@@ -436,12 +435,17 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         return res.status(400).json({ error: 'Invalid order total' });
     }
 
+    const PAYMONGO_SECRET_KEY = (process.env.PAYMONGO_SECRET_KEY || '').trim();
+    if (!PAYMONGO_SECRET_KEY) {
+        return res.status(500).json({ error: 'PAYMONGO_SECRET_KEY is missing in Render Environment Variables.' });
+    }
+
     let recordedOrderId = Math.floor(1000 + Math.random() * 9000);
     if (isDbConnected) {
         try {
             const [result] = await db.promise().query(
                 'INSERT INTO orders (table_number, total_amount, payment_method, items_summary, status) VALUES (?, ?, ?, ?, ?)',
-                [tableNum, verifiedTotal, 'Online (PayMongo / QRPh)', itemsSummary, 'Pending']
+                [tableNum, verifiedTotal, 'Online (PayMongo)', itemsSummary, 'Pending']
             );
             recordedOrderId = result.insertId;
         } catch (e) {
@@ -453,7 +457,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
             id: recordedOrderId,
             table_number: tableNum,
             total_amount: verifiedTotal,
-            payment_method: 'Online (PayMongo / QRPh)',
+            payment_method: 'Online (PayMongo)',
             items_summary: itemsSummary,
             status: 'Pending',
             created_at: new Date()
@@ -467,7 +471,6 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         quantity: item.quantity
     }));
 
-    const PAYMONGO_SECRET_KEY = (process.env.PAYMONGO_SECRET_KEY || '').trim();
     const protocol = req.get('x-forwarded-proto') || req.protocol;
     const host = req.get('host');
     const baseUrl = `${protocol}://${host}`;
@@ -478,7 +481,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
                 send_email_receipt: false,
                 show_description: true,
                 show_line_items: true,
-                payment_method_types: ['qrph', 'gcash', 'paymaya', 'card'],
+                payment_method_types: ['gcash', 'paymaya', 'card'],
                 line_items: line_items,
                 description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
                 success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
@@ -507,9 +510,10 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
                 orderId: recordedOrderId
             });
         } else {
+            const pmDetail = data?.errors?.[0]?.detail || 'Failed to create payment session';
             console.error('PayMongo API Error Details:', JSON.stringify(data, null, 2));
             return res.status(response.status || 400).json({
-                error: 'Failed to create payment session',
+                error: pmDetail,
                 details: data
             });
         }
