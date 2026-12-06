@@ -421,7 +421,7 @@ app.put('/api/orders/:id/status', (req, res) => {
     });
 });
 
-// PayMongo Online Checkout Endpoint
+// PayMongo Online Checkout Endpoint (Redirects to PayMongo Checkout Page)
 app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const { items, table_number } = req.body;
     const tableNum = Math.min(99, Math.max(1, parseInt(table_number, 10) || 1));
@@ -437,7 +437,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
 
     const PAYMONGO_SECRET_KEY = (process.env.PAYMONGO_SECRET_KEY || '').trim();
     if (!PAYMONGO_SECRET_KEY) {
-        return res.status(500).json({ error: 'PAYMONGO_SECRET_KEY is missing in Render Environment Variables.' });
+        return res.status(500).json({ error: 'PAYMONGO_SECRET_KEY is not set in Render Environment Variables.' });
     }
 
     let recordedOrderId = Math.floor(1000 + Math.random() * 9000);
@@ -466,31 +466,31 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
 
     const line_items = verifiedItems.map(item => ({
         currency: 'PHP',
-        amount: Math.round(item.price * 100),
-        name: item.name,
+        amount: Math.max(100, Math.round(item.price * 100)),
+        name: String(item.name).slice(0, 120),
         quantity: item.quantity
     }));
 
-    const protocol = req.get('x-forwarded-proto') || req.protocol;
+    const protocol = req.get('x-forwarded-proto') || req.protocol || 'https';
     const host = req.get('host');
     const baseUrl = `${protocol}://${host}`;
 
-    const payload = {
-        data: {
-            attributes: {
-                send_email_receipt: false,
-                show_description: true,
-                show_line_items: true,
-                payment_method_types: ['gcash', 'paymaya', 'card'],
-                line_items: line_items,
-                description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
-                success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
-                cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled`
+    async function requestCheckoutSession(paymentMethods) {
+        const payload = {
+            data: {
+                attributes: {
+                    send_email_receipt: false,
+                    show_description: true,
+                    show_line_items: true,
+                    payment_method_types: paymentMethods,
+                    line_items,
+                    description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
+                    success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
+                    cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled`
+                }
             }
-        }
-    };
+        };
 
-    try {
         const authHeader = 'Basic ' + Buffer.from(PAYMONGO_SECRET_KEY + ':').toString('base64');
         const response = await fetch('https://api.paymongo.com/v1/checkout_sessions', {
             method: 'POST',
@@ -503,20 +503,30 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         });
 
         const data = await response.json();
+        return { response, data };
+    }
 
-        if (response.ok && data.data?.attributes?.checkout_url) {
+    try {
+        let { response, data } = await requestCheckoutSession(['gcash', 'paymaya', 'card']);
+
+        if (!response.ok) {
+            ({ response, data } = await requestCheckoutSession(['gcash', 'paymaya']));
+        }
+
+        const checkoutUrl = data?.data?.attributes?.checkout_url;
+        if (response.ok && checkoutUrl) {
             return res.json({
-                checkout_url: data.data.attributes.checkout_url,
+                checkout_url: checkoutUrl,
                 orderId: recordedOrderId
             });
-        } else {
-            const pmDetail = data?.errors?.[0]?.detail || 'Failed to create payment session';
-            console.error('PayMongo API Error Details:', JSON.stringify(data, null, 2));
-            return res.status(response.status || 400).json({
-                error: pmDetail,
-                details: data
-            });
         }
+
+        const pmDetail = data?.errors?.[0]?.detail || 'Failed to create payment session';
+        console.error('PayMongo API Error Details:', JSON.stringify(data, null, 2));
+        return res.status(response.status || 400).json({
+            error: pmDetail,
+            details: data
+        });
     } catch (error) {
         console.error('PayMongo Checkout Server Error:', error);
         return res.status(500).json({ error: 'Internal server error processing payment' });
