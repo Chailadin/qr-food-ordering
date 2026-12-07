@@ -457,11 +457,9 @@ app.put('/api/orders/:id/status', requireAdmin, (req, res) => {
     });
 });
 
-// PayMongo QRPh Online Payment (Payment Intent API)
-// Works with individual accounts. The button still returns a "checkout_url",
-// which now opens our own /pay/:orderId page showing the PayMongo QRPh code.
+// PayMongo Online Payment (Hosted Checkout with GCash/Maya/QRPh/Card + QRPh Intent Fallback)
 const paySessions = new Map(); // orderId -> { intentId, qr, amount, table, token, createdAt }
-const hostedSessions = new Map(); // orderId -> { sessionId, lastCheck, paid, createdAt } (PayMongo hosted checkout)
+const hostedSessions = new Map(); // orderId -> { sessionId, lastCheck, paid, createdAt }
 
 setInterval(() => {
     const now = Date.now();
@@ -527,7 +525,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         try {
             const [result] = await db.promise().query(
                 'INSERT INTO orders (table_number, total_amount, payment_method, items_summary, status) VALUES (?, ?, ?, ?, ?)',
-                [tableNum, verifiedTotal, 'Online QRPh (Unpaid)', itemsSummary, 'Pending']
+                [tableNum, verifiedTotal, 'Online (Unpaid)', itemsSummary, 'Pending']
             );
             recordedOrderId = result.insertId;
         } catch (e) {
@@ -539,7 +537,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
             id: recordedOrderId,
             table_number: tableNum,
             total_amount: verifiedTotal,
-            payment_method: 'Online QRPh (Unpaid)',
+            payment_method: 'Online (Unpaid)',
             items_summary: itemsSummary,
             status: 'Pending',
             created_at: new Date()
@@ -552,10 +550,9 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const description = `ELTEO Table ${tableNum} Order #${recordedOrderId} - ${itemsSummary}`.slice(0, 200);
 
     try {
-        // A. PayMongo hosted checkout page: customer is redirected to PayMongo's own site.
-        //    Methods come from PAYMONGO_METHODS (default: qrph).
+        // A. PayMongo hosted checkout page with GCash, Maya, QRPh, and Card
         try {
-            const methods = (process.env.PAYMONGO_METHODS || 'qrph')
+            const methods = (process.env.PAYMONGO_METHODS || 'gcash,paymaya,qrph,card')
                 .split(',').map(m => m.trim()).filter(Boolean);
             const line_items = verifiedItems.map(item => ({
                 currency: 'PHP',
@@ -585,7 +582,6 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         }
 
         // B. Fallback: our own QR page (Payment Intent + QRPh)
-        // 1. Payment Intent
         const intent = await paymongoRequest('/payment_intents', 'POST', {
             data: { attributes: {
                 amount: amountInCentavos,
@@ -597,12 +593,10 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         const intentId = intent.data.id;
         const clientKey = intent.data.attributes.client_key;
 
-        // 2. QRPh Payment Method
         const pm = await paymongoRequest('/payment_methods', 'POST', {
             data: { attributes: { type: 'qrph' } }
         }, authHeader);
 
-        // 3. Attach -> returns the QR code
         const attached = await paymongoRequest(`/payment_intents/${intentId}/attach`, 'POST', {
             data: { attributes: { payment_method: pm.data.id, client_key: clientKey } }
         }, authHeader);
@@ -626,7 +620,6 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     }
 });
 
-// Asks PayMongo if a hosted checkout session was paid; marks the order as PAID if yes
 async function checkHostedPaid(orderId, authHeader) {
     const s = hostedSessions.get(String(orderId));
     if (!s) return false;
@@ -648,7 +641,6 @@ async function checkHostedPaid(orderId, authHeader) {
     }
 }
 
-// Used by the staff order list: auto-fixes "Unpaid" labels once PayMongo says paid
 async function reconcileHostedPayments(rows) {
     const key = (process.env.PAYMONGO_SECRET_KEY || '').trim();
     if (!key || !Array.isArray(rows)) return;
@@ -659,7 +651,7 @@ async function reconcileHostedPayments(rows) {
         const s = hostedSessions.get(String(o.id));
         if (!s || s.paid) continue;
         if (!String(o.payment_method || '').includes('Unpaid')) continue;
-        if (now - s.lastCheck < 10000) continue; // at most once every 10s per order
+        if (now - s.lastCheck < 10000) continue;
         s.lastCheck = now;
         jobs.push(checkHostedPaid(o.id, authHeader).then(paid => {
             if (paid) o.payment_method = 'Online QRPh (PAID)';
@@ -668,7 +660,6 @@ async function reconcileHostedPayments(rows) {
     await Promise.all(jobs);
 }
 
-// The customer page calls this after returning from PayMongo
 app.get('/api/verify-payment/:orderId', orderRateLimiter, async (req, res) => {
     const key = (process.env.PAYMONGO_SECRET_KEY || '').trim();
     if (!key) return res.json({ paid: false });
@@ -684,282 +675,76 @@ setInterval(() => {
     }
 }, 60 * 60 * 1000).unref();
 
-// Payment status (polled by the pay page)
-app.get('/api/pay-status/:orderId', async (req, res) => {
-    const s = paySessions.get(String(req.params.orderId));
-    if (!s || s.token !== req.query.t) return res.status(404).json({ error: 'Payment session not found' });
+// Payment status (polled by the /pay/:orderId page)
+app.get('/api/pay-status/:orderId', orderRateLimiter, async (req, res) => {
+    const session = paySessions.get(String(req.params.orderId));
+    if (!session) return res.status(404).json({ error: 'Payment session not found or expired' });
 
-    const PAYMONGO_SECRET_KEY = (process.env.PAYMONGO_SECRET_KEY || '').trim();
-    const authHeader = 'Basic ' + Buffer.from(PAYMONGO_SECRET_KEY + ':').toString('base64');
+    const key = (process.env.PAYMONGO_SECRET_KEY || '').trim();
+    const authHeader = 'Basic ' + Buffer.from(key + ':').toString('base64');
 
     try {
-        const intent = await paymongoRequest(`/payment_intents/${s.intentId}`, 'GET', null, authHeader);
-        const status = intent.data.attributes.status;
+        const intent = await paymongoRequest(`/payment_intents/${session.intentId}`, 'GET', null, authHeader);
+        const status = intent?.data?.attributes?.status || 'awaiting_payment_method';
         if (status === 'succeeded') {
-            if (!s.paid) {
-                s.paid = true;
-                await markOrderPaid(parseInt(req.params.orderId, 10));
-            }
-            return res.json({ status: 'paid' });
+            await markOrderPaid(parseInt(req.params.orderId, 10));
         }
-        // QR expires after 30 minutes
-        if (Date.now() - s.createdAt > 30 * 60 * 1000) return res.json({ status: 'expired' });
-        return res.json({ status: 'pending' });
+        res.json({ status });
     } catch (e) {
-        console.error('pay-status error:', e.message);
-        return res.json({ status: 'pending' });
+        res.status(500).json({ error: e.message });
     }
 });
 
-// Hosted QR payment page
+// Fallback QRPh payment page
 app.get('/pay/:orderId', (req, res) => {
     const orderId = String(req.params.orderId);
-    const s = paySessions.get(orderId);
-    if (!s || s.token !== req.query.t) {
-        return res.status(404).send('Payment session expired or not found. Please go back and try again.');
+    const session = paySessions.get(orderId);
+    if (!session) {
+        return res.status(404).send('<h2>Payment session expired or not found.</h2>');
     }
 
-    const cfg = JSON.stringify({
-        orderId,
-        token: s.token,
-        table: s.table
-    });
-
-    res.set('Cache-Control', 'no-store');
     res.send(`<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ELTEO — Pay with QRPh</title>
-<style>
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0808;color:#fff;font-family:system-ui,Segoe UI,Arial,sans-serif}
-  .card{background:#1a1212;border-radius:20px;padding:28px;max-width:360px;width:90%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.5)}
-  h1{margin:0 0 4px;font-size:22px}
-  .amt{font-size:34px;font-weight:800;margin:8px 0 16px}
-  .qr{background:#fff;border-radius:14px;padding:12px;display:inline-block}
-  .qr img{width:260px;height:260px;display:block}
-  #msg{margin-top:16px;font-size:15px;color:#ccc}
-  .ok{color:#4ade80!important;font-weight:700}
-  .bad{color:#f87171!important;font-weight:700}
-  a{color:#f87171}
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ELTEO — Pay Order #${orderId}</title>
+    <style>
+        body { font-family: sans-serif; background: #0f0a0a; color: #f8fafc; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 16px; }
+        .card { background: #1a1212; border: 1px solid #2e2020; border-radius: 18px; padding: 24px; max-width: 380px; width: 100%; text-align: center; }
+        img { width: 220px; height: 220px; border-radius: 12px; background: #fff; padding: 10px; margin: 16px auto; display: block; }
+        .amt { font-size: 26px; font-weight: 800; color: #34d399; margin: 8px 0; }
+        .btn { display: inline-block; margin-top: 14px; background: #e4002b; color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 10px; font-weight: 700; }
+    </style>
 </head>
 <body>
-<div class="card">
-  <h1>ELTEO — Order #${orderId}</h1>
-  <div>Table ${Number(s.table)}</div>
-  <div class="amt">₱${Number(s.amount).toFixed(2)}</div>
-  <div class="qr"><img id="qrimg" alt="QRPh code"></div>
-  <div id="msg">Scan with GCash, Maya, or any bank app. Waiting for payment...</div>
-  <p><a href="/?table=${Number(s.table)}">Back to menu</a></p>
-</div>
-<script>
-  const CFG = ${cfg};
-  document.getElementById('qrimg').src = ${JSON.stringify(s.qr)};
-  const msg = document.getElementById('msg');
-  const timer = setInterval(async () => {
-    try {
-      const r = await fetch('/api/pay-status/' + CFG.orderId + '?t=' + CFG.token);
-      const d = await r.json();
-      if (d.status === 'paid') {
-        clearInterval(timer);
-        msg.className = 'ok';
-        msg.textContent = 'Payment received! Redirecting...';
-        setTimeout(() => {
-          location.href = '/?table=' + CFG.table + '&status=success&orderId=' + CFG.orderId;
-        }, 1500);
-      } else if (d.status === 'expired') {
-        clearInterval(timer);
-        msg.className = 'bad';
-        msg.textContent = 'QR expired. Please go back and try again.';
-      }
-    } catch (e) {}
-  }, 3000);
-</script>
+    <div class="card">
+        <div style="font-size: 12px; color: #a1a1aa;">Table ${session.table} • Order #${orderId}</div>
+        <h2 style="margin-top: 6px;">Scan QRPh to Pay</h2>
+        <div class="amt">₱${Number(session.amount).toFixed(2)}</div>
+        <img src="${session.qr}" alt="QRPh Payment Code">
+        <div id="pay-msg" style="font-size: 13px; color: #fbbf24;">Waiting for payment...</div>
+        <a class="btn" href="/?table=${session.table}&status=success&orderId=${orderId}">Back to ELTEO</a>
+    </div>
+    <script>
+        setInterval(async () => {
+            try {
+                const r = await fetch('/api/pay-status/${orderId}');
+                const d = await r.json();
+                if (d.status === 'succeeded') {
+                    document.getElementById('pay-msg').style.color = '#34d399';
+                    document.getElementById('pay-msg').textContent = 'Payment received! Thank you.';
+                }
+            } catch (_) {}
+        }, 3000);
+    </script>
 </body>
 </html>`);
-});
-
-// ---------------------------------------------------------------
-// Manual GCash / Maya payment (customer sends money to the owner's number)
-// Numbers live in Render > Environment (NOT in the code):
-//   MANUAL_GCASH_NUMBER, MANUAL_GCASH_NAME, MANUAL_MAYA_NUMBER, MANUAL_MAYA_NAME
-// Payment is NOT verified automatically: cashier checks SMS/app, then marks it paid.
-// ---------------------------------------------------------------
-function escapeHtml(str) {
-    return String(str).replace(/[&<>"']/g, c => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
-}
-
-const manualSessions = new Map(); // orderId -> { method, amount, table, token, createdAt }
-
-setInterval(() => {
-    const now = Date.now();
-    for (const [id, s] of manualSessions.entries()) {
-        if (now - s.createdAt > 6 * 60 * 60 * 1000) manualSessions.delete(id);
-    }
-}, 30 * 60 * 1000).unref();
-
-function getManualAccount(method) {
-    if (method === 'gcash') {
-        return {
-            label: 'GCash',
-            number: (process.env.MANUAL_GCASH_NUMBER || '').trim(),
-            name: (process.env.MANUAL_GCASH_NAME || '').trim()
-        };
-    }
-    if (method === 'maya') {
-        return {
-            label: 'Maya',
-            number: (process.env.MANUAL_MAYA_NUMBER || '').trim(),
-            name: (process.env.MANUAL_MAYA_NAME || '').trim()
-        };
-    }
-    return null;
-}
-
-// Tells the frontend which manual methods are configured
-app.get('/api/manual-methods', (req, res) => {
-    res.json({
-        gcash: Boolean(getManualAccount('gcash').number),
-        maya: Boolean(getManualAccount('maya').number)
-    });
-});
-
-// Creates the order and returns the URL of the manual payment page
-app.post('/api/create-manual-payment', orderRateLimiter, async (req, res) => {
-    const method = String(req.body.method || '').toLowerCase();
-    const account = getManualAccount(method);
-    if (!account) return res.status(400).json({ error: 'Invalid payment method.' });
-    if (!account.number) {
-        return res.status(400).json({ error: `${account.label} number is not set in Render Environment.` });
-    }
-
-    const tableNum = Math.min(99, Math.max(1, parseInt(req.body.table_number, 10) || 1));
-    const items = req.body.items;
-    if (!Array.isArray(items) || items.length === 0) {
-        return res.status(400).json({ error: 'Cart is empty' });
-    }
-
-    const { verifiedTotal, itemsSummary } = await calculateVerifiedOrder(items);
-    if (verifiedTotal <= 0) return res.status(400).json({ error: 'Invalid order total' });
-
-    const payLabel = `${account.label} (Manual - Unverified)`;
-    let orderId;
-
-    if (isDbConnected) {
-        try {
-            const [result] = await db.promise().query(
-                'INSERT INTO orders (table_number, total_amount, payment_method, items_summary, status) VALUES (?, ?, ?, ?, ?)',
-                [tableNum, verifiedTotal, payLabel, itemsSummary, 'Pending']
-            );
-            orderId = result.insertId;
-        } catch (e) {
-            console.error('Manual payment order insert failed:', e.message);
-            return res.status(500).json({ error: 'Failed to place order' });
-        }
-    } else {
-        orderId = nextOrderId++;
-        inMemoryOrders.unshift({
-            id: orderId,
-            table_number: tableNum,
-            total_amount: verifiedTotal,
-            payment_method: payLabel,
-            items_summary: itemsSummary,
-            status: 'Pending',
-            created_at: new Date()
-        });
-    }
-
-    const token = crypto.randomBytes(16).toString('hex');
-    manualSessions.set(String(orderId), {
-        method, amount: verifiedTotal, table: tableNum, token, createdAt: Date.now()
-    });
-
-    const protocol = req.get('x-forwarded-proto') || req.protocol || 'https';
-    const baseUrl = `${protocol}://${req.get('host')}`;
-    res.json({
-        checkout_url: `${baseUrl}/pay-manual/${orderId}?t=${token}`,
-        orderId
-    });
-});
-
-// Manual payment instructions page
-app.get('/pay-manual/:orderId', (req, res) => {
-    const orderId = String(req.params.orderId);
-    const s = manualSessions.get(orderId);
-    if (!s || s.token !== req.query.t) {
-        return res.status(404).send('Payment session expired or not found. Please go back and try again.');
-    }
-    const account = getManualAccount(s.method);
-
-    res.set('Cache-Control', 'no-store');
-    res.send(`<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ELTEO — Pay with ${escapeHtml(account.label)}</title>
-<style>
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0808;color:#fff;font-family:system-ui,Segoe UI,Arial,sans-serif}
-  .card{background:#1a1212;border-radius:20px;padding:28px;max-width:380px;width:90%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.5)}
-  h1{margin:0 0 4px;font-size:22px}
-  .amt{font-size:34px;font-weight:800;margin:8px 0 16px}
-  .box{background:#2a1c1c;border-radius:14px;padding:16px;margin:12px 0}
-  .num{font-size:26px;font-weight:800;letter-spacing:1px}
-  .small{font-size:14px;color:#ccc}
-  button{background:#e4002b;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-size:15px;font-weight:700;cursor:pointer;margin-top:8px}
-  a{color:#f87171}
-</style>
-</head>
-<body>
-<div class="card">
-  <h1>ELTEO — Order #${escapeHtml(orderId)}</h1>
-  <div class="small">Table ${Number(s.table)}</div>
-  <div class="amt">₱${Number(s.amount).toFixed(2)}</div>
-  <div class="box">
-    <div class="small">Send exactly this amount via <b>${escapeHtml(account.label)}</b> to:</div>
-    <div class="num" id="num">${escapeHtml(account.number)}</div>
-    ${account.name ? `<div class="small">${escapeHtml(account.name)}</div>` : ''}
-    <button onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('num').textContent)">Copy number</button>
-  </div>
-  <p class="small">In the message/notes, write <b>Order #${escapeHtml(orderId)}</b>.<br>
-  Then show your receipt to the cashier. Your order will be confirmed once the payment is checked.</p>
-  <p><a href="/?table=${Number(s.table)}&status=success&orderId=${escapeHtml(orderId)}">I have paid</a> &nbsp;|&nbsp; <a href="/?table=${Number(s.table)}">Back to menu</a></p>
-</div>
-</body>
-</html>`);
-});
-
-// Admin: cashier confirms a manual payment
-app.put('/api/orders/:id/paid', requireAdmin, async (req, res) => {
-    const orderId = parseInt(req.params.id, 10);
-    if (isNaN(orderId)) return res.status(400).json({ error: 'Invalid Order ID' });
-
-    if (!isDbConnected) {
-        const o = inMemoryOrders.find(x => x.id === orderId);
-        if (!o) return res.status(404).json({ error: 'Order not found' });
-        o.payment_method = String(o.payment_method).replace('Unverified', 'PAID');
-        return res.json({ message: 'Marked as paid' });
-    }
-    try {
-        const [r] = await db.promise().query(
-            "UPDATE orders SET payment_method = REPLACE(payment_method, 'Unverified', 'PAID') WHERE id = ?",
-            [orderId]
-        );
-        if (r.affectedRows === 0) return res.status(404).json({ error: 'Order not found' });
-        res.json({ message: 'Marked as paid' });
-    } catch (e) {
-        console.error('Mark paid failed:', e.message);
-        res.status(500).json({ error: 'Failed to update payment' });
-    }
 });
 
 // QR Code Generator Route
 app.get('/qr/:tableNumber', async (req, res) => {
-    const tableNumber = Math.min(99, Math.max(1, parseInt(req.params.tableNumber, 10) || 1));
+    const tableNumber = parseInt(req.params.tableNumber, 10) || 1;
     const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
     const targetUrl = `${baseUrl}/?table=${tableNumber}`;
 
