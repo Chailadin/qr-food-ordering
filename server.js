@@ -3,6 +3,7 @@ const mysql = require('mysql2');
 const cors = require('cors');
 const QRCode = require('qrcode');
 const path = require('path');
+const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -452,9 +453,51 @@ app.put('/api/orders/:id/status', requireAdmin, (req, res) => {
     });
 });
 
-// PayMongo Online Checkout Endpoint
-// Individual accounts only have QRPh enabled (GCash / Maya / Card need a business account).
-// If you later upgrade, set PAYMONGO_METHODS in Render, e.g.  qrph,gcash,paymaya,card
+// PayMongo QRPh Online Payment (Payment Intent API)
+// Works with individual accounts. The button still returns a "checkout_url",
+// which now opens our own /pay/:orderId page showing the PayMongo QRPh code.
+const paySessions = new Map(); // orderId -> { intentId, qr, amount, table, token, createdAt }
+
+setInterval(() => {
+    const now = Date.now();
+    for (const [id, s] of paySessions.entries()) {
+        if (now - s.createdAt > 2 * 60 * 60 * 1000) paySessions.delete(id);
+    }
+}, 10 * 60 * 1000).unref();
+
+async function paymongoRequest(pathUrl, method, body, authHeader) {
+    const r = await fetch('https://api.paymongo.com/v1' + pathUrl, {
+        method,
+        headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'Authorization': authHeader
+        },
+        body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+        const err = new Error(data?.errors?.[0]?.detail || `PayMongo responded with ${r.status}`);
+        err.raw = data;
+        throw err;
+    }
+    return data;
+}
+
+async function markOrderPaid(orderId) {
+    const label = 'Online QRPh (PAID)';
+    if (isDbConnected) {
+        try {
+            await db.promise().query('UPDATE orders SET payment_method = ? WHERE id = ?', [label, orderId]);
+        } catch (e) {
+            console.error('markOrderPaid failed:', e.message);
+        }
+    } else {
+        const o = inMemoryOrders.find(x => x.id === orderId);
+        if (o) o.payment_method = label;
+    }
+}
+
 app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const { items, table_number } = req.body;
     const tableNum = Math.min(99, Math.max(1, parseInt(table_number, 10) || 1));
@@ -463,7 +506,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         return res.status(400).json({ error: 'Cart is empty' });
     }
 
-    const { verifiedTotal, verifiedItems, itemsSummary } = await calculateVerifiedOrder(items);
+    const { verifiedTotal, itemsSummary } = await calculateVerifiedOrder(items);
     if (verifiedTotal <= 0) {
         return res.status(400).json({ error: 'Invalid order total' });
     }
@@ -472,18 +515,14 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     if (!PAYMONGO_SECRET_KEY) {
         return res.status(500).json({ error: 'PAYMONGO_SECRET_KEY is not set in Render Environment Variables.' });
     }
-
-    const paymentMethods = (process.env.PAYMONGO_METHODS || 'qrph')
-        .split(',')
-        .map(s => s.trim())
-        .filter(Boolean);
+    const authHeader = 'Basic ' + Buffer.from(PAYMONGO_SECRET_KEY + ':').toString('base64');
 
     let recordedOrderId = Math.floor(1000 + Math.random() * 9000);
     if (isDbConnected) {
         try {
             const [result] = await db.promise().query(
                 'INSERT INTO orders (table_number, total_amount, payment_method, items_summary, status) VALUES (?, ?, ?, ?, ?)',
-                [tableNum, verifiedTotal, 'Online (PayMongo)', itemsSummary, 'Pending']
+                [tableNum, verifiedTotal, 'Online QRPh (Unpaid)', itemsSummary, 'Pending']
             );
             recordedOrderId = result.insertId;
         } catch (e) {
@@ -495,108 +534,155 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
             id: recordedOrderId,
             table_number: tableNum,
             total_amount: verifiedTotal,
-            payment_method: 'Online (PayMongo)',
+            payment_method: 'Online QRPh (Unpaid)',
             items_summary: itemsSummary,
             status: 'Pending',
             created_at: new Date()
         });
     }
 
-    const authHeader = 'Basic ' + Buffer.from(PAYMONGO_SECRET_KEY + ':').toString('base64');
     const protocol = req.get('x-forwarded-proto') || req.protocol || 'https';
-    const host = req.get('host');
-    const baseUrl = `${protocol}://${host}`;
+    const baseUrl = `${protocol}://${req.get('host')}`;
     const amountInCentavos = Math.max(100, Math.round(verifiedTotal * 100));
     const description = `ELTEO Table ${tableNum} Order #${recordedOrderId} - ${itemsSummary}`.slice(0, 200);
 
-    const line_items = verifiedItems.map(item => ({
-        currency: 'PHP',
-        amount: Math.max(100, Math.round(item.price * 100)),
-        name: String(item.name).slice(0, 120),
-        quantity: item.quantity
-    }));
-
     try {
-        // 1. Try PayMongo Checkout Session first
-        const checkoutRes = await fetch('https://api.paymongo.com/v1/checkout_sessions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Authorization': authHeader
-            },
-            body: JSON.stringify({
-                data: {
-                    attributes: {
-                        send_email_receipt: false,
-                        show_description: true,
-                        show_line_items: true,
-                        payment_method_types: paymentMethods,
-                        line_items,
-                        description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
-                        success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
-                        cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled`
-                    }
-                }
-            })
+        // 1. Payment Intent
+        const intent = await paymongoRequest('/payment_intents', 'POST', {
+            data: { attributes: {
+                amount: amountInCentavos,
+                currency: 'PHP',
+                payment_method_allowed: ['qrph'],
+                description
+            } }
+        }, authHeader);
+        const intentId = intent.data.id;
+        const clientKey = intent.data.attributes.client_key;
+
+        // 2. QRPh Payment Method
+        const pm = await paymongoRequest('/payment_methods', 'POST', {
+            data: { attributes: { type: 'qrph' } }
+        }, authHeader);
+
+        // 3. Attach -> returns the QR code
+        const attached = await paymongoRequest(`/payment_intents/${intentId}/attach`, 'POST', {
+            data: { attributes: { payment_method: pm.data.id, client_key: clientKey } }
+        }, authHeader);
+
+        const qrRaw = attached?.data?.attributes?.next_action?.code?.image_url;
+        if (!qrRaw) throw new Error('PayMongo did not return a QR code.');
+        const qr = qrRaw.startsWith('data:') ? qrRaw : `data:image/png;base64,${qrRaw}`;
+
+        const token = crypto.randomBytes(16).toString('hex');
+        paySessions.set(String(recordedOrderId), {
+            intentId, qr, amount: verifiedTotal, table: tableNum, token, createdAt: Date.now()
         });
 
-        const checkoutData = await checkoutRes.json();
-        const sessionUrl = checkoutData?.data?.attributes?.checkout_url;
-
-        if (checkoutRes.ok && sessionUrl) {
-            return res.json({
-                checkout_url: sessionUrl,
-                orderId: recordedOrderId
-            });
-        }
-
-        console.warn('Checkout session failed, fallback to /v1/links:', JSON.stringify(checkoutData));
-
-        // 2. Fallback to PayMongo Payment Links (/v1/links)
-        const linkRes = await fetch('https://api.paymongo.com/v1/links', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Authorization': authHeader
-            },
-            body: JSON.stringify({
-                data: {
-                    attributes: {
-                        amount: amountInCentavos,
-                        description,
-                        remarks: `Table ${tableNum} | Order #${recordedOrderId}`
-                    }
-                }
-            })
-        });
-
-        const linkData = await linkRes.json();
-        const linkUrl = linkData?.data?.attributes?.checkout_url;
-
-        if (linkRes.ok && linkUrl) {
-            return res.json({
-                checkout_url: linkUrl,
-                orderId: recordedOrderId
-            });
-        }
-
-        const errDetail =
-            linkData?.errors?.[0]?.detail ||
-            checkoutData?.errors?.[0]?.detail ||
-            'Failed to create PayMongo payment link';
-
-        console.error('PayMongo Link Error Details:', JSON.stringify({ checkoutData, linkData }, null, 2));
-
-        // 502 (bad gateway) so the frontend does not confuse PayMongo's error with a missing route (404)
-        return res.status(502).json({
-            error: `PayMongo error: ${errDetail}`
+        return res.json({
+            checkout_url: `${baseUrl}/pay/${recordedOrderId}?t=${token}`,
+            orderId: recordedOrderId
         });
     } catch (error) {
-        console.error('PayMongo Checkout Server Error:', error);
-        return res.status(500).json({ error: 'Internal server error processing payment' });
+        console.error('PayMongo QRPh Error:', error.message, JSON.stringify(error.raw || {}));
+        return res.status(502).json({ error: `PayMongo error: ${error.message}` });
     }
+});
+
+// Payment status (polled by the pay page)
+app.get('/api/pay-status/:orderId', async (req, res) => {
+    const s = paySessions.get(String(req.params.orderId));
+    if (!s || s.token !== req.query.t) return res.status(404).json({ error: 'Payment session not found' });
+
+    const PAYMONGO_SECRET_KEY = (process.env.PAYMONGO_SECRET_KEY || '').trim();
+    const authHeader = 'Basic ' + Buffer.from(PAYMONGO_SECRET_KEY + ':').toString('base64');
+
+    try {
+        const intent = await paymongoRequest(`/payment_intents/${s.intentId}`, 'GET', null, authHeader);
+        const status = intent.data.attributes.status;
+        if (status === 'succeeded') {
+            if (!s.paid) {
+                s.paid = true;
+                await markOrderPaid(parseInt(req.params.orderId, 10));
+            }
+            return res.json({ status: 'paid' });
+        }
+        // QR expires after 30 minutes
+        if (Date.now() - s.createdAt > 30 * 60 * 1000) return res.json({ status: 'expired' });
+        return res.json({ status: 'pending' });
+    } catch (e) {
+        console.error('pay-status error:', e.message);
+        return res.json({ status: 'pending' });
+    }
+});
+
+// Hosted QR payment page
+app.get('/pay/:orderId', (req, res) => {
+    const orderId = String(req.params.orderId);
+    const s = paySessions.get(orderId);
+    if (!s || s.token !== req.query.t) {
+        return res.status(404).send('Payment session expired or not found. Please go back and try again.');
+    }
+
+    const cfg = JSON.stringify({
+        orderId,
+        token: s.token,
+        table: s.table
+    });
+
+    res.set('Cache-Control', 'no-store');
+    res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ELTEO — Pay with QRPh</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0808;color:#fff;font-family:system-ui,Segoe UI,Arial,sans-serif}
+  .card{background:#1a1212;border-radius:20px;padding:28px;max-width:360px;width:90%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+  h1{margin:0 0 4px;font-size:22px}
+  .amt{font-size:34px;font-weight:800;margin:8px 0 16px}
+  .qr{background:#fff;border-radius:14px;padding:12px;display:inline-block}
+  .qr img{width:260px;height:260px;display:block}
+  #msg{margin-top:16px;font-size:15px;color:#ccc}
+  .ok{color:#4ade80!important;font-weight:700}
+  .bad{color:#f87171!important;font-weight:700}
+  a{color:#f87171}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>ELTEO — Order #${orderId}</h1>
+  <div>Table ${Number(s.table)}</div>
+  <div class="amt">₱${Number(s.amount).toFixed(2)}</div>
+  <div class="qr"><img id="qrimg" alt="QRPh code"></div>
+  <div id="msg">Scan with GCash, Maya, or any bank app. Waiting for payment...</div>
+  <p><a href="/?table=${Number(s.table)}">Back to menu</a></p>
+</div>
+<script>
+  const CFG = ${cfg};
+  document.getElementById('qrimg').src = ${JSON.stringify(s.qr)};
+  const msg = document.getElementById('msg');
+  const timer = setInterval(async () => {
+    try {
+      const r = await fetch('/api/pay-status/' + CFG.orderId + '?t=' + CFG.token);
+      const d = await r.json();
+      if (d.status === 'paid') {
+        clearInterval(timer);
+        msg.className = 'ok';
+        msg.textContent = 'Payment received! Redirecting...';
+        setTimeout(() => {
+          location.href = '/?table=' + CFG.table + '&status=success&orderId=' + CFG.orderId;
+        }, 1500);
+      } else if (d.status === 'expired') {
+        clearInterval(timer);
+        msg.className = 'bad';
+        msg.textContent = 'QR expired. Please go back and try again.';
+      }
+    } catch (e) {}
+  }, 3000);
+</script>
+</body>
+</html>`);
 });
 
 // QR Code Generator Route
