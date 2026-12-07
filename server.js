@@ -506,7 +506,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         return res.status(400).json({ error: 'Cart is empty' });
     }
 
-    const { verifiedTotal, itemsSummary } = await calculateVerifiedOrder(items);
+    const { verifiedTotal, verifiedItems, itemsSummary } = await calculateVerifiedOrder(items);
     if (verifiedTotal <= 0) {
         return res.status(400).json({ error: 'Invalid order total' });
     }
@@ -547,6 +547,38 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const description = `ELTEO Table ${tableNum} Order #${recordedOrderId} - ${itemsSummary}`.slice(0, 200);
 
     try {
+        // A. PayMongo hosted checkout page: customer is redirected to PayMongo's own site.
+        //    Methods come from PAYMONGO_METHODS (default: qrph).
+        try {
+            const methods = (process.env.PAYMONGO_METHODS || 'qrph')
+                .split(',').map(m => m.trim()).filter(Boolean);
+            const line_items = verifiedItems.map(item => ({
+                currency: 'PHP',
+                amount: Math.max(100, Math.round(item.price * 100)),
+                name: String(item.name).slice(0, 120),
+                quantity: item.quantity
+            }));
+            const session = await paymongoRequest('/checkout_sessions', 'POST', {
+                data: { attributes: {
+                    send_email_receipt: false,
+                    show_description: true,
+                    show_line_items: true,
+                    payment_method_types: methods,
+                    line_items,
+                    description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
+                    success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
+                    cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled`
+                } }
+            }, authHeader);
+            const sessionUrl = session?.data?.attributes?.checkout_url;
+            if (sessionUrl) {
+                return res.json({ checkout_url: sessionUrl, orderId: recordedOrderId });
+            }
+        } catch (e) {
+            console.warn('PayMongo hosted checkout failed, using our own QR page:', e.message, JSON.stringify(e.raw || {}));
+        }
+
+        // B. Fallback: our own QR page (Payment Intent + QRPh)
         // 1. Payment Intent
         const intent = await paymongoRequest('/payment_intents', 'POST', {
             data: { attributes: {
