@@ -330,6 +330,7 @@
             transition: 0.2s;
         }
         .btn-crimson:hover { background: var(--crimson-dark); }
+        .btn-crimson:disabled { opacity: 0.7; cursor: not-allowed; }
 
         .promo-banner {
             background: linear-gradient(135deg, #450a14 0%, #1a1212 100%);
@@ -544,7 +545,7 @@
                     <div>
                         <span style="background: var(--crimson); color: #fff; font-size: 10px; font-weight: 800; padding: 4px 10px; border-radius: 6px;">ELTEO SPECIALS</span>
                         <h3 style="font-size: 24px; font-weight: 800; margin-top: 12px;">FAST TABLE SERVICE</h3>
-                        <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Pay seamlessly via GCash, QRPh, Maya, or Card with PayMongo, or settle cash at the counter.</p>
+                        <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Pay via PayMongo, QRPh, GCash, or Maya, or settle cash at the counter.</p>
                     </div>
                     <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; font-size: 12px;">
                         <span>Freshly Prepared</span>
@@ -582,11 +583,20 @@
             </div>
 
             <button type="button" class="btn-crimson" id="paymongo-btn" onclick="payOnlineWithPayMongo()" style="background: #0284c7; margin-bottom: 10px;">
-                PAY ONLINE (GCash / QRPh / Maya)
+                PAY ONLINE (PayMongo)
             </button>
 
             <button type="button" class="btn-crimson" onclick="openQrPhModal()" style="background: #0f766e; margin-bottom: 10px;">
                 SCAN QRPh CODE TO PAY
+            </button>
+
+            <!-- Manual GCash / Maya (shown only if the numbers are set in Render Environment) -->
+            <button type="button" class="btn-crimson" id="gcash-btn" onclick="payManual('gcash')" style="display: none; background: #0070f3; margin-bottom: 10px;">
+                PAY WITH GCASH
+            </button>
+
+            <button type="button" class="btn-crimson" id="maya-btn" onclick="payManual('maya')" style="display: none; background: #059669; margin-bottom: 10px;">
+                PAY WITH MAYA
             </button>
 
             <button type="button" class="btn-crimson" onclick="submitOrder()" style="margin-bottom: 10px;">
@@ -703,6 +713,8 @@
         const paymentStatus = urlParams.get('status');
         const returnedOrderId = urlParams.get('orderId');
 
+        const PAYMONGO_BTN_LABEL = 'PAY ONLINE (PayMongo)';
+
         let cart = {};
         let menuItemsList = [];
         let selectedMealForCustom = null;
@@ -711,69 +723,78 @@
         let trackingInterval = null;
         let lastReceiptData = null;
 
-        const fallbackMenu = [
-            { id: 1, name: 'Sizzling Pork Sisig (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop' },
-            { id: 2, name: 'Sizzling Breaded Porkchop (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=500&auto=format&fit=crop' },
-            { id: 3, name: 'Sizzling Burger Steak (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500&auto=format&fit=crop' },
-            { id: 4, name: 'Sizzling Buffalo Wings (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1608039755401-742074f0548d?w=500&auto=format&fit=crop' },
-            { id: 5, name: 'Sizzling Hungarian Sausage (Solo)', price: 150.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1544025162-d76694265947?w=500&auto=format&fit=crop' },
-            { id: 6, name: 'Pork Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=500&auto=format&fit=crop' },
-            { id: 7, name: 'Chicken Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1626645738196-c2a7c87a8f58?w=500&auto=format&fit=crop' },
-            { id: 8, name: 'Fried Chicken Barbecue (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1626645738196-c2a7c87a8f58?w=500&auto=format&fit=crop' },
-            { id: 9, name: 'Chicken Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=500&auto=format&fit=crop' },
-            { id: 10, name: 'Chicken Inasal (Solo)', price: 140.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1598103442097-8b74394b95c6?w=500&auto=format&fit=crop' },
-            { id: 11, name: 'Fish Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?w=500&auto=format&fit=crop' },
-            { id: 12, name: 'Calamares (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?w=500&auto=format&fit=crop' },
-            { id: 13, name: 'Shrimp Tempura (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1615361200141-f45040f367be?w=500&auto=format&fit=crop' },
-            { id: 14, name: 'Rice (Add-On)', price: 20.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1516684732162-798a0062be99?w=500&auto=format&fit=crop' },
-            { id: 15, name: 'Calamares Platter', price: 250.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?w=500&auto=format&fit=crop' },
-            { id: 16, name: 'Shrimp Tempura Platter', price: 260.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1615361200141-f45040f367be?w=500&auto=format&fit=crop' },
-            { id: 17, name: 'Fish Fillet Platter', price: 225.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?w=500&auto=format&fit=crop' },
-            { id: 18, name: 'Sinigang na Baboy Platter', price: 350.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=500&auto=format&fit=crop' },
-            { id: 19, name: 'Sizzling Sisig Platter', price: 185.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop' },
-            { id: 20, name: 'Lumpia Shanghai Platter', price: 180.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1544025162-d76694265947?w=500&auto=format&fit=crop' },
-            { id: 21, name: 'Liempo Platter', price: 320.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1529193591184-b1d58069ecdd?w=500&auto=format&fit=crop' },
-            { id: 22, name: 'Tinolang Manok Platter', price: 330.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=500&auto=format&fit=crop' },
-            { id: 23, name: 'Buffalo Wings Platter', price: 330.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1608039755401-742074f0548d?w=500&auto=format&fit=crop' },
-            { id: 24, name: 'Fried Chicken Barbecue Platter', price: 350.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1626645738196-c2a7c87a8f58?w=500&auto=format&fit=crop' },
-            { id: 25, name: 'Beef Steak Platter', price: 250.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500&auto=format&fit=crop' },
-            { id: 26, name: 'Chopsuey Platter', price: 270.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=500&auto=format&fit=crop' },
-            { id: 27, name: 'Bam-e Platter', price: 270.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?w=500&auto=format&fit=crop' },
-            { id: 28, name: 'Lomi Platter', price: 200.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?w=500&auto=format&fit=crop' },
-            { id: 29, name: 'Rice Platter (Add-On)', price: 150.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1516684732162-798a0062be99?w=500&auto=format&fit=crop' },
-            { id: 30, name: 'French Fries', price: 55.00, category: 'SNACKS', image_url: 'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?w=500&auto=format&fit=crop' },
-            { id: 31, name: 'French Fries (Cheese / Sour Cream)', price: 60.00, category: 'SNACKS', image_url: 'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?w=500&auto=format&fit=crop' },
-            { id: 32, name: "Elteo's Burger", price: 155.00, category: 'SNACKS', image_url: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500&auto=format&fit=crop' },
-            { id: 33, name: "Elteo's Crispy Chicken Burger", price: 155.00, category: 'SNACKS', image_url: 'https://images.unsplash.com/photo-1553979459-d2229ba7433b?w=500&auto=format&fit=crop' },
-            { id: 34, name: 'Carbonara', price: 180.00, category: 'SNACKS', image_url: 'https://images.unsplash.com/photo-1612874742237-6526221588e3?w=500&auto=format&fit=crop' },
-            { id: 35, name: 'Fries Overload (Beef/Chicken/Pork)', price: 180.00, category: 'SNACKS', image_url: 'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?w=500&auto=format&fit=crop' },
-            { id: 36, name: 'Nachos Overload (Beef/Chicken/Pork)', price: 200.00, category: 'SNACKS', image_url: 'https://images.unsplash.com/photo-1513456852971-30c0b8199d4d?w=500&auto=format&fit=crop' },
-            { id: 37, name: 'Halo-halo', price: 95.00, category: 'DESSERT', image_url: 'https://images.unsplash.com/photo-1563805042-7684c019e1cb?w=500&auto=format&fit=crop' },
-            { id: 38, name: 'Mais Con Yelo', price: 85.00, category: 'DESSERT', image_url: 'https://images.unsplash.com/photo-1488477181946-6428a0291777?w=500&auto=format&fit=crop' },
-            { id: 39, name: 'Black Coffee', price: 50.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=500&auto=format&fit=crop' },
-            { id: 40, name: 'Cafe Latte', price: 70.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1541167760496-162955ed8a9f?w=500&auto=format&fit=crop' },
-            { id: 41, name: 'Chocolate Milk', price: 60.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1542990253-0d0f5be5f0ed?w=500&auto=format&fit=crop' },
-            { id: 42, name: 'Matcha Latte', price: 60.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1515823064-d6e0c04616a7?w=500&auto=format&fit=crop' },
-            { id: 43, name: 'Citrus Tea (Hot / Healthy Option)', price: 59.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=500&auto=format&fit=crop' },
-            { id: 44, name: 'Citrus Tea (Iced / Healthy Option)', price: 59.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=500&auto=format&fit=crop' },
-            { id: 45, name: 'Mango Milkshake (Small)', price: 49.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 46, name: 'Mango Milkshake (Large)', price: 59.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 47, name: 'Avocado Milkshake (Small)', price: 49.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 48, name: 'Avocado Milkshake (Large)', price: 59.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 49, name: 'Cookies & Cream Milkshake (Small)', price: 49.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 50, name: 'Cookies & Cream Milkshake (Large)', price: 59.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 51, name: 'Buko Milkshake (Small)', price: 49.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 52, name: 'Buko Milkshake (Large)', price: 59.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 53, name: 'Vanilla Milkshake (Small)', price: 49.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 54, name: 'Vanilla Milkshake (Large)', price: 59.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 55, name: 'Coffee Crumble Milkshake (Small)', price: 49.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 56, name: 'Coffee Crumble Milkshake (Large)', price: 59.00, category: 'ELTEOS DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-            { id: 57, name: 'Iced Tea Pitcher', price: 110.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=500&auto=format&fit=crop' },
-            { id: 58, name: 'Cucumber Lemonade Pitcher', price: 110.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?w=500&auto=format&fit=crop' },
-            { id: 59, name: 'Mismo', price: 30.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1622483767028-3f66f32aef97?w=500&auto=format&fit=crop' },
-            { id: 60, name: 'Softdrinks in Can', price: 55.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1622483767028-3f66f32aef97?w=500&auto=format&fit=crop' },
-            { id: 61, name: 'Bottled Water', price: 20.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1548839140-29a749e1cf4d?w=500&auto=format&fit=crop' }
+        // Offline fallback menu: [id, name, price, category, unsplash photo id]
+        const fallbackRows = [
+            [1, 'Sizzling Pork Sisig (Solo)', 115, 'SOLO MEALS', '1555939594-58d7cb561ad1'],
+            [2, 'Sizzling Breaded Porkchop (Solo)', 115, 'SOLO MEALS', '1604908176997-125f25cc6f3d'],
+            [3, 'Sizzling Burger Steak (Solo)', 115, 'SOLO MEALS', '1568901346375-23c9450c58cd'],
+            [4, 'Sizzling Buffalo Wings (Solo)', 120, 'SOLO MEALS', '1608039755401-742074f0548d'],
+            [5, 'Sizzling Hungarian Sausage (Solo)', 150, 'SOLO MEALS', '1544025162-d76694265947'],
+            [6, 'Pork Ala King (Solo)', 120, 'SOLO MEALS', '1604908176997-125f25cc6f3d'],
+            [7, 'Chicken Fillet (Solo)', 99, 'SOLO MEALS', '1626645738196-c2a7c87a8f58'],
+            [8, 'Fried Chicken Barbecue (Solo)', 120, 'SOLO MEALS', '1626645738196-c2a7c87a8f58'],
+            [9, 'Chicken Ala King (Solo)', 120, 'SOLO MEALS', '1604908176997-125f25cc6f3d'],
+            [10, 'Chicken Inasal (Solo)', 140, 'SOLO MEALS', '1598103442097-8b74394b95c6'],
+            [11, 'Fish Fillet (Solo)', 99, 'SOLO MEALS', '1519708227418-c8fd9a32b7a2'],
+            [12, 'Calamares (Solo)', 115, 'SOLO MEALS', '1599487488170-d11ec9c172f0'],
+            [13, 'Shrimp Tempura (Solo)', 120, 'SOLO MEALS', '1615361200141-f45040f367be'],
+            [14, 'Rice (Add-On)', 20, 'SOLO MEALS', '1516684732162-798a0062be99'],
+            [15, 'Calamares Platter', 250, 'PLATTERS', '1599487488170-d11ec9c172f0'],
+            [16, 'Shrimp Tempura Platter', 260, 'PLATTERS', '1615361200141-f45040f367be'],
+            [17, 'Fish Fillet Platter', 225, 'PLATTERS', '1519708227418-c8fd9a32b7a2'],
+            [18, 'Sinigang na Baboy Platter', 350, 'PLATTERS', '1547592166-23ac45744acd'],
+            [19, 'Sizzling Sisig Platter', 185, 'PLATTERS', '1555939594-58d7cb561ad1'],
+            [20, 'Lumpia Shanghai Platter', 180, 'PLATTERS', '1544025162-d76694265947'],
+            [21, 'Liempo Platter', 320, 'PLATTERS', '1529193591184-b1d58069ecdd'],
+            [22, 'Tinolang Manok Platter', 330, 'PLATTERS', '1547592166-23ac45744acd'],
+            [23, 'Buffalo Wings Platter', 330, 'PLATTERS', '1608039755401-742074f0548d'],
+            [24, 'Fried Chicken Barbecue Platter', 350, 'PLATTERS', '1626645738196-c2a7c87a8f58'],
+            [25, 'Beef Steak Platter', 250, 'PLATTERS', '1546069901-ba9599a7e63c'],
+            [26, 'Chopsuey Platter', 270, 'PLATTERS', '1512621776951-a57141f2eefd'],
+            [27, 'Bam-e Platter', 270, 'PLATTERS', '1569718212165-3a8278d5f624'],
+            [28, 'Lomi Platter', 200, 'PLATTERS', '1569718212165-3a8278d5f624'],
+            [29, 'Rice Platter (Add-On)', 150, 'PLATTERS', '1516684732162-798a0062be99'],
+            [30, 'French Fries', 55, 'SNACKS', '1573080496219-bb080dd4f877'],
+            [31, 'French Fries (Cheese / Sour Cream)', 60, 'SNACKS', '1573080496219-bb080dd4f877'],
+            [32, "Elteo's Burger", 155, 'SNACKS', '1568901346375-23c9450c58cd'],
+            [33, "Elteo's Crispy Chicken Burger", 155, 'SNACKS', '1553979459-d2229ba7433b'],
+            [34, 'Carbonara', 180, 'SNACKS', '1612874742237-6526221588e3'],
+            [35, 'Fries Overload (Beef/Chicken/Pork)', 180, 'SNACKS', '1573080496219-bb080dd4f877'],
+            [36, 'Nachos Overload (Beef/Chicken/Pork)', 200, 'SNACKS', '1513456852971-30c0b8199d4d'],
+            [37, 'Halo-halo', 95, 'DESSERT', '1563805042-7684c019e1cb'],
+            [38, 'Mais Con Yelo', 85, 'DESSERT', '1488477181946-6428a0291777'],
+            [39, 'Black Coffee', 50, 'ELTEOS DRINKS', '1509042239860-f550ce710b93'],
+            [40, 'Cafe Latte', 70, 'ELTEOS DRINKS', '1541167760496-162955ed8a9f'],
+            [41, 'Chocolate Milk', 60, 'ELTEOS DRINKS', '1542990253-0d0f5be5f0ed'],
+            [42, 'Matcha Latte', 60, 'ELTEOS DRINKS', '1515823064-d6e0c04616a7'],
+            [43, 'Citrus Tea (Hot / Healthy Option)', 59, 'ELTEOS DRINKS', '1556679343-c7306c1976bc'],
+            [44, 'Citrus Tea (Iced / Healthy Option)', 59, 'ELTEOS DRINKS', '1556679343-c7306c1976bc'],
+            [45, 'Mango Milkshake (Small)', 49, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [46, 'Mango Milkshake (Large)', 59, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [47, 'Avocado Milkshake (Small)', 49, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [48, 'Avocado Milkshake (Large)', 59, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [49, 'Cookies & Cream Milkshake (Small)', 49, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [50, 'Cookies & Cream Milkshake (Large)', 59, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [51, 'Buko Milkshake (Small)', 49, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [52, 'Buko Milkshake (Large)', 59, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [53, 'Vanilla Milkshake (Small)', 49, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [54, 'Vanilla Milkshake (Large)', 59, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [55, 'Coffee Crumble Milkshake (Small)', 49, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [56, 'Coffee Crumble Milkshake (Large)', 59, 'ELTEOS DRINKS', '1572490122747-3968b75cc699'],
+            [57, 'Iced Tea Pitcher', 110, 'DRINKS', '1556679343-c7306c1976bc'],
+            [58, 'Cucumber Lemonade Pitcher', 110, 'DRINKS', '1513558161293-cdaf765ed2fd'],
+            [59, 'Mismo', 30, 'DRINKS', '1622483767028-3f66f32aef97'],
+            [60, 'Softdrinks in Can', 55, 'DRINKS', '1622483767028-3f66f32aef97'],
+            [61, 'Bottled Water', 20, 'DRINKS', '1548839140-29a749e1cf4d']
         ];
+
+        const fallbackMenu = fallbackRows.map(r => ({
+            id: r[0],
+            name: r[1],
+            price: r[2],
+            category: r[3],
+            image_url: `https://images.unsplash.com/photo-${r[4]}?w=500&auto=format&fit=crop`
+        }));
 
         const categoryImages = {
             'solo meals': 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop',
@@ -816,15 +837,17 @@
                 const savedOrder = localStorage.getItem('elteo_pending_order');
                 const orderNum = returnedOrderId || Math.floor(1000 + Math.random() * 9000);
                 activeOrderId = orderNum;
+                fetch('/api/verify-payment/' + orderNum).catch(() => {});
 
                 if (savedOrder) {
-                    const parsed = JSON.parse(savedOrder);
+                    let parsed = {};
+                    try { parsed = JSON.parse(savedOrder) || {}; } catch (e) { parsed = {}; }
                     showPrintableReceipt({
                         code: `ELTEO-${orderNum}`,
                         table: parsed.table || tableNumber || 1,
                         items: parsed.items || [],
                         total: parsed.total || 0,
-                        paymentMethod: 'Online (PayMongo / QRPh)'
+                        paymentMethod: parsed.paymentMethod || 'Online (PayMongo / QRPh)'
                     });
                     localStorage.removeItem('elteo_pending_order');
                 }
@@ -859,6 +882,20 @@
             document.getElementById('app-container').style.display = 'block';
             document.getElementById('table-display').innerText = `Table ${tableNumber}`;
             fetchMenu();
+            loadManualMethods();
+        }
+
+        // Show the GCash / Maya buttons only if the owner set the numbers in Render Environment
+        function loadManualMethods() {
+            fetch('/api/manual-methods')
+                .then(res => res.json())
+                .then(data => {
+                    const gcash = document.getElementById('gcash-btn');
+                    const maya = document.getElementById('maya-btn');
+                    if (gcash) gcash.style.display = data.gcash ? 'block' : 'none';
+                    if (maya) maya.style.display = data.maya ? 'block' : 'none';
+                })
+                .catch(() => {});
         }
 
         function fetchMenu() {
@@ -1164,7 +1201,8 @@
             localStorage.setItem('elteo_pending_order', JSON.stringify({
                 table: parsedTable,
                 items: items,
-                total: totalAmt
+                total: totalAmt,
+                paymentMethod: 'Online (PayMongo / QRPh)'
             }));
 
             try {
@@ -1180,12 +1218,62 @@
                 } else {
                     alert(data.error || 'Could not start online payment.');
                     btn.disabled = false;
-                    btn.innerText = 'PAY ONLINE (GCash / QRPh / Maya)';
+                    btn.innerText = PAYMONGO_BTN_LABEL;
                 }
             } catch (err) {
                 alert('Payment gateway connection error.');
                 btn.disabled = false;
-                btn.innerText = 'PAY ONLINE (GCash / QRPh / Maya)';
+                btn.innerText = PAYMONGO_BTN_LABEL;
+            }
+        }
+
+        // Manual GCash / Maya: the customer sends money to the owner's number,
+        // the cashier checks the SMS/app and marks the order as paid.
+        async function payManual(method) {
+            const items = Object.values(cart);
+            if (!items.length) return;
+
+            const btn = document.getElementById(method + '-btn');
+            const originalText = btn ? btn.innerText : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerText = 'Please wait...';
+            }
+
+            const totalAmt = items.reduce((s, i) => s + (i.price * i.quantity), 0);
+            const parsedTable = parseInt(tableNumber, 10) || 1;
+            const label = method === 'maya' ? 'Maya' : 'GCash';
+
+            localStorage.setItem('elteo_pending_order', JSON.stringify({
+                table: parsedTable,
+                items: items,
+                total: totalAmt,
+                paymentMethod: `${label} (Manual) - waiting for cashier confirmation`
+            }));
+
+            try {
+                const res = await fetch('/api/create-manual-payment', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ items, table_number: parsedTable, method })
+                });
+                const data = await res.json();
+
+                if (res.ok && data.checkout_url) {
+                    window.location.href = data.checkout_url;
+                } else {
+                    alert(data.error || 'Could not start the payment.');
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.innerText = originalText;
+                    }
+                }
+            } catch (err) {
+                alert('Connection error. Please try again.');
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerText = originalText;
+                }
             }
         }
 
