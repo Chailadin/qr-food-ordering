@@ -2,9 +2,13 @@ const express = require('express');
 const mysql = require('mysql2');
 const cors = require('cors');
 const QRCode = require('qrcode');
+const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Render is behind a proxy, so req.ip gives the real client IP
+app.set('trust proxy', 1);
 
 // Security Headers
 app.use((req, res, next) => {
@@ -17,7 +21,7 @@ app.use((req, res, next) => {
 
 app.use(cors());
 app.use(express.json({ limit: '50kb' }));
-app.use(express.static('public', {
+app.use(express.static(path.join(__dirname, 'public'), {
     etag: false,
     maxAge: 0,
     setHeaders: (res) => {
@@ -25,10 +29,23 @@ app.use(express.static('public', {
     }
 }));
 
+// ---------------------------------------------------------------
+// Optional admin protection
+// Set ADMIN_TOKEN in Render > Environment to turn it ON.
+// The admin page must then send header:  x-admin-token: <token>
+// If ADMIN_TOKEN is not set, admin routes stay open (old behavior).
+// ---------------------------------------------------------------
+function requireAdmin(req, res, next) {
+    const token = (process.env.ADMIN_TOKEN || '').trim();
+    if (!token) return next();
+    if (req.headers['x-admin-token'] === token) return next();
+    return res.status(401).json({ error: 'Unauthorized' });
+}
+
 // Anti-Spam Rate Limiter
 const requestTracker = new Map();
 function orderRateLimiter(req, res, next) {
-    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const now = Date.now();
     const windowMs = 60 * 1000;
     const maxRequests = 15;
@@ -48,18 +65,27 @@ function orderRateLimiter(req, res, next) {
     next();
 }
 
+// Clean old rate-limit entries every 5 minutes (prevents memory leak)
+setInterval(() => {
+    const now = Date.now();
+    for (const [ip, rec] of requestTracker.entries()) {
+        if (now - rec.startTime > 60 * 1000) requestTracker.delete(ip);
+    }
+}, 5 * 60 * 1000).unref();
+
 // Local Fallback Storage
 let inMemoryOrders = [];
 let nextOrderId = 20;
 let isDbConnected = false;
 
-// Aiven Cloud MySQL Pool
+// Aiven Cloud MySQL Pool (credentials come from Render Environment Variables)
+const hasDbConfig = Boolean(process.env.DB_HOST);
 const db = mysql.createPool({
-    host: process.env.DB_HOST || 'mysql-1c1c57cb-qr-ordering-db.c.aivencloud.com',
-    user: process.env.DB_USER || 'avnadmin',
+    host: process.env.DB_HOST || 'localhost',
+    user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'defaultdb',
-    port: process.env.DB_PORT || 12017,
+    port: Number(process.env.DB_PORT) || 3306,
     ssl: { rejectUnauthorized: false },
     waitForConnections: true,
     connectionLimit: 10,
@@ -69,76 +95,81 @@ const db = mysql.createPool({
 });
 
 // ELTEO'S Official Menu & Add-ons
+const IMG = (id) => `https://images.unsplash.com/photo-${id}?w=500&auto=format&fit=crop`;
+const SHAKE = IMG('1572490122747-3968b75cc699');
+
 let defaultMenu = [
     // SOLO MEALS (With Rice)
-    { id: 1, name: 'Sizzling Pork Sisig (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop' },
-    { id: 2, name: 'Sizzling Breaded Porkchop (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=500&auto=format&fit=crop' },
-    { id: 3, name: 'Sizzling Burger Steak (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500&auto=format&fit=crop' },
-    { id: 4, name: 'Sizzling Buffalo Wings (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1608039755401-742074f0548d?w=500&auto=format&fit=crop' },
-    { id: 5, name: 'Sizzling Hungarian Sausage (Solo)', price: 150.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1544025162-d76694265947?w=500&auto=format&fit=crop' },
-    { id: 6, name: 'Pork Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=500&auto=format&fit=crop' },
-    { id: 7, name: 'Chicken Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1626645738196-c2a7c87a8f58?w=500&auto=format&fit=crop' },
-    { id: 8, name: 'Fried Chicken Barbecue (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1626645738196-c2a7c87a8f58?w=500&auto=format&fit=crop' },
-    { id: 9, name: 'Chicken Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=500&auto=format&fit=crop' },
-    { id: 10, name: 'Chicken Inasal (Solo)', price: 140.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1598103442097-8b74394b95c6?w=500&auto=format&fit=crop' },
-    { id: 11, name: 'Fish Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?w=500&auto=format&fit=crop' },
-    { id: 12, name: 'Calamares (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?w=500&auto=format&fit=crop' },
-    { id: 13, name: 'Shrimp Tempura (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1615361200141-f45040f367be?w=500&auto=format&fit=crop' },
-    { id: 14, name: 'Rice (Add-On)', price: 20.00, category: 'SOLO MEALS', image_url: 'https://images.unsplash.com/photo-1516684732162-798a0062be99?w=500&auto=format&fit=crop' },
+    { id: 1, name: 'Sizzling Pork Sisig (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1555939594-58d7cb561ad1') },
+    { id: 2, name: 'Sizzling Breaded Porkchop (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1604908176997-125f25cc6f3d') },
+    { id: 3, name: 'Sizzling Burger Steak (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1568901346375-23c9450c58cd') },
+    { id: 4, name: 'Sizzling Buffalo Wings (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1608039755401-742074f0548d') },
+    { id: 5, name: 'Sizzling Hungarian Sausage (Solo)', price: 150.00, category: 'SOLO MEALS', image_url: IMG('1544025162-d76694265947') },
+    { id: 6, name: 'Pork Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1604908176997-125f25cc6f3d') },
+    { id: 7, name: 'Chicken Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: IMG('1626645738196-c2a7c87a8f58') },
+    { id: 8, name: 'Fried Chicken Barbecue (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1626645738196-c2a7c87a8f58') },
+    { id: 9, name: 'Chicken Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1604908176997-125f25cc6f3d') },
+    { id: 10, name: 'Chicken Inasal (Solo)', price: 140.00, category: 'SOLO MEALS', image_url: IMG('1598103442097-8b74394b95c6') },
+    { id: 11, name: 'Fish Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: IMG('1519708227418-c8fd9a32b7a2') },
+    { id: 12, name: 'Calamares (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1599487488170-d11ec9c172f0') },
+    { id: 13, name: 'Shrimp Tempura (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1615361200141-f45040f367be') },
+    { id: 14, name: 'Rice (Add-On)', price: 20.00, category: 'SOLO MEALS', image_url: IMG('1516684732162-798a0062be99') },
 
     // PLATTERS (Good for 2-3 persons)
-    { id: 15, name: 'Calamares Platter', price: 250.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?w=500&auto=format&fit=crop' },
-    { id: 16, name: 'Shrimp Tempura Platter', price: 260.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1615361200141-f45040f367be?w=500&auto=format&fit=crop' },
-    { id: 17, name: 'Fish Fillet Platter', price: 225.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?w=500&auto=format&fit=crop' },
-    { id: 18, name: 'Sinigang na Baboy Platter', price: 350.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=500&auto=format&fit=crop' },
-    { id: 19, name: 'Sizzling Sisig Platter', price: 185.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop' },
-    { id: 20, name: 'Lumpia Shanghai Platter', price: 180.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1544025162-d76694265947?w=500&auto=format&fit=crop' },
-    { id: 21, name: 'Liempo Platter', price: 320.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1529193591184-b1d58069ecdd?w=500&auto=format&fit=crop' },
-    { id: 22, name: 'Tinolang Manok Platter', price: 330.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=500&auto=format&fit=crop' },
-    { id: 23, name: 'Buffalo Wings Platter', price: 330.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1608039755401-742074f0548d?w=500&auto=format&fit=crop' },
-    { id: 24, name: 'Fried Chicken Barbecue Platter', price: 350.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1626645738196-c2a7c87a8f58?w=500&auto=format&fit=crop' },
-    { id: 25, name: 'Beef Steak Platter', price: 250.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500&auto=format&fit=crop' },
-    { id: 26, name: 'Chopsuey Platter', price: 270.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=500&auto=format&fit=crop' },
-    { id: 27, name: 'Bam-e Platter', price: 270.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?w=500&auto=format&fit=crop' },
-    { id: 28, name: 'Lomi Platter', price: 200.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?w=500&auto=format&fit=crop' },
-    { id: 29, name: 'Rice Platter (Add-On)', price: 150.00, category: 'PLATTERS', image_url: 'https://images.unsplash.com/photo-1516684732162-798a0062be99?w=500&auto=format&fit=crop' },
+    { id: 15, name: 'Calamares Platter', price: 250.00, category: 'PLATTERS', image_url: IMG('1599487488170-d11ec9c172f0') },
+    { id: 16, name: 'Shrimp Tempura Platter', price: 260.00, category: 'PLATTERS', image_url: IMG('1615361200141-f45040f367be') },
+    { id: 17, name: 'Fish Fillet Platter', price: 225.00, category: 'PLATTERS', image_url: IMG('1519708227418-c8fd9a32b7a2') },
+    { id: 18, name: 'Sinigang na Baboy Platter', price: 350.00, category: 'PLATTERS', image_url: IMG('1547592166-23ac45744acd') },
+    { id: 19, name: 'Sizzling Sisig Platter', price: 185.00, category: 'PLATTERS', image_url: IMG('1555939594-58d7cb561ad1') },
+    { id: 20, name: 'Lumpia Shanghai Platter', price: 180.00, category: 'PLATTERS', image_url: IMG('1544025162-d76694265947') },
+    { id: 21, name: 'Liempo Platter', price: 320.00, category: 'PLATTERS', image_url: IMG('1529193591184-b1d58069ecdd') },
+    { id: 22, name: 'Tinolang Manok Platter', price: 330.00, category: 'PLATTERS', image_url: IMG('1547592166-23ac45744acd') },
+    { id: 23, name: 'Buffalo Wings Platter', price: 330.00, category: 'PLATTERS', image_url: IMG('1608039755401-742074f0548d') },
+    { id: 24, name: 'Fried Chicken Barbecue Platter', price: 350.00, category: 'PLATTERS', image_url: IMG('1626645738196-c2a7c87a8f58') },
+    { id: 25, name: 'Beef Steak Platter', price: 250.00, category: 'PLATTERS', image_url: IMG('1546069901-ba9599a7e63c') },
+    { id: 26, name: 'Chopsuey Platter', price: 270.00, category: 'PLATTERS', image_url: IMG('1512621776951-a57141f2eefd') },
+    { id: 27, name: 'Bam-e Platter', price: 270.00, category: 'PLATTERS', image_url: IMG('1569718212165-3a8278d5f624') },
+    { id: 28, name: 'Lomi Platter', price: 200.00, category: 'PLATTERS', image_url: IMG('1569718212165-3a8278d5f624') },
+    { id: 29, name: 'Rice Platter (Add-On)', price: 150.00, category: 'PLATTERS', image_url: IMG('1516684732162-798a0062be99') },
 
     // SNACKS & DESSERTS
-    { id: 30, name: 'French Fries', price: 55.00, category: 'SNACKS & DESSERTS', image_url: 'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?w=500&auto=format&fit=crop' },
-    { id: 31, name: 'French Fries (Cheese / Sour Cream)', price: 60.00, category: 'SNACKS & DESSERTS', image_url: 'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?w=500&auto=format&fit=crop' },
-    { id: 32, name: "Elteo's Burger", price: 155.00, category: 'SNACKS & DESSERTS', image_url: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500&auto=format&fit=crop' },
-    { id: 33, name: "Elteo's Crispy Chicken Burger", price: 155.00, category: 'SNACKS & DESSERTS', image_url: 'https://images.unsplash.com/photo-1553979459-d2229ba7433b?w=500&auto=format&fit=crop' },
-    { id: 34, name: 'Carbonara', price: 180.00, category: 'SNACKS & DESSERTS', image_url: 'https://images.unsplash.com/photo-1612874742237-6526221588e3?w=500&auto=format&fit=crop' },
-    { id: 35, name: 'Fries Overload (Beef/Chicken/Pork)', price: 180.00, category: 'SNACKS & DESSERTS', image_url: 'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?w=500&auto=format&fit=crop' },
-    { id: 36, name: 'Nachos Overload (Beef/Chicken/Pork)', price: 200.00, category: 'SNACKS & DESSERTS', image_url: 'https://images.unsplash.com/photo-1513456852971-30c0b8199d4d?w=500&auto=format&fit=crop' },
-    { id: 37, name: 'Halo-halo', price: 95.00, category: 'SNACKS & DESSERTS', image_url: 'https://images.unsplash.com/photo-1563805042-7684c019e1cb?w=500&auto=format&fit=crop' },
-    { id: 38, name: 'Mais Con Yelo', price: 85.00, category: 'SNACKS & DESSERTS', image_url: 'https://images.unsplash.com/photo-1488477181946-6428a0291777?w=500&auto=format&fit=crop' },
+    { id: 30, name: 'French Fries', price: 55.00, category: 'SNACKS & DESSERTS', image_url: IMG('1573080496219-bb080dd4f877') },
+    { id: 31, name: 'French Fries (Cheese / Sour Cream)', price: 60.00, category: 'SNACKS & DESSERTS', image_url: IMG('1573080496219-bb080dd4f877') },
+    { id: 32, name: "Elteo's Burger", price: 155.00, category: 'SNACKS & DESSERTS', image_url: IMG('1568901346375-23c9450c58cd') },
+    { id: 33, name: "Elteo's Crispy Chicken Burger", price: 155.00, category: 'SNACKS & DESSERTS', image_url: IMG('1553979459-d2229ba7433b') },
+    { id: 34, name: 'Carbonara', price: 180.00, category: 'SNACKS & DESSERTS', image_url: IMG('1612874742237-6526221588e3') },
+    { id: 35, name: 'Fries Overload (Beef/Chicken/Pork)', price: 180.00, category: 'SNACKS & DESSERTS', image_url: IMG('1573080496219-bb080dd4f877') },
+    { id: 36, name: 'Nachos Overload (Beef/Chicken/Pork)', price: 200.00, category: 'SNACKS & DESSERTS', image_url: IMG('1513456852971-30c0b8199d4d') },
+    { id: 37, name: 'Halo-halo', price: 95.00, category: 'SNACKS & DESSERTS', image_url: IMG('1563805042-7684c019e1cb') },
+    { id: 38, name: 'Mais Con Yelo', price: 85.00, category: 'SNACKS & DESSERTS', image_url: IMG('1488477181946-6428a0291777') },
 
     // DRINKS
-    { id: 39, name: 'Black Coffee', price: 50.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=500&auto=format&fit=crop' },
-    { id: 40, name: 'Cafe Latte', price: 70.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1541167760496-162955ed8a9f?w=500&auto=format&fit=crop' },
-    { id: 41, name: 'Chocolate Milk', price: 60.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1542990253-0d0f5be5f0ed?w=500&auto=format&fit=crop' },
-    { id: 42, name: 'Matcha Latte', price: 60.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1515823064-d6e0c04616a7?w=500&auto=format&fit=crop' },
-    { id: 43, name: 'Citrus Tea (Hot / Healthy Option)', price: 59.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=500&auto=format&fit=crop' },
-    { id: 44, name: 'Citrus Tea (Iced / Healthy Option)', price: 59.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=500&auto=format&fit=crop' },
-    { id: 45, name: 'Mango Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 46, name: 'Mango Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 47, name: 'Avocado Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 48, name: 'Avocado Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 49, name: 'Cookies & Cream Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 50, name: 'Cookies & Cream Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 51, name: 'Buko Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 52, name: 'Buko Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 53, name: 'Vanilla Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 54, name: 'Vanilla Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 55, name: 'Coffee Crumble Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 56, name: 'Coffee Crumble Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop' },
-    { id: 57, name: 'Iced Tea Pitcher', price: 110.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=500&auto=format&fit=crop' },
-    { id: 58, name: 'Cucumber Lemonade Pitcher', price: 110.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?w=500&auto=format&fit=crop' },
-    { id: 59, name: 'Mismo', price: 30.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1622483767028-3f66f32aef97?w=500&auto=format&fit=crop' },
-    { id: 60, name: 'Softdrinks in Can', price: 55.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1622483767028-3f66f32aef97?w=500&auto=format&fit=crop' },
-    { id: 61, name: 'Bottled Water', price: 20.00, category: 'DRINKS', image_url: 'https://images.unsplash.com/photo-1548839140-29a749e1cf4d?w=500&auto=format&fit=crop' }
+    { id: 39, name: 'Black Coffee', price: 50.00, category: 'DRINKS', image_url: IMG('1509042239860-f550ce710b93') },
+    { id: 40, name: 'Cafe Latte', price: 70.00, category: 'DRINKS', image_url: IMG('1541167760496-162955ed8a9f') },
+    { id: 41, name: 'Chocolate Milk', price: 60.00, category: 'DRINKS', image_url: IMG('1542990253-0d0f5be5f0ed') },
+    { id: 42, name: 'Matcha Latte', price: 60.00, category: 'DRINKS', image_url: IMG('1515823064-d6e0c04616a7') },
+    { id: 43, name: 'Citrus Tea (Hot / Healthy Option)', price: 59.00, category: 'DRINKS', image_url: IMG('1556679343-c7306c1976bc') },
+    { id: 44, name: 'Citrus Tea (Iced / Healthy Option)', price: 59.00, category: 'DRINKS', image_url: IMG('1556679343-c7306c1976bc') },
+    { id: 45, name: 'Mango Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 46, name: 'Mango Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 47, name: 'Avocado Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 48, name: 'Avocado Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 49, name: 'Cookies & Cream Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 50, name: 'Cookies & Cream Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 51, name: 'Buko Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 52, name: 'Buko Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 53, name: 'Vanilla Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 54, name: 'Vanilla Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 55, name: 'Coffee Crumble Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 56, name: 'Coffee Crumble Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 57, name: 'Iced Tea Pitcher', price: 110.00, category: 'DRINKS', image_url: IMG('1556679343-c7306c1976bc') },
+    { id: 58, name: 'Cucumber Lemonade Pitcher', price: 110.00, category: 'DRINKS', image_url: IMG('1513558161293-cdaf765ed2fd') },
+    { id: 59, name: 'Mismo', price: 30.00, category: 'DRINKS', image_url: IMG('1622483767028-3f66f32aef97') },
+    { id: 60, name: 'Softdrinks in Can', price: 55.00, category: 'DRINKS', image_url: IMG('1622483767028-3f66f32aef97') },
+    { id: 61, name: 'Bottled Water', price: 20.00, category: 'DRINKS', image_url: IMG('1548839140-29a749e1cf4d') }
 ];
+
+const DEFAULT_IMAGE = IMG('1555939594-58d7cb561ad1');
 
 const validAddons = {
     'Extra Rice (+₱20)': 20.00,
@@ -150,29 +181,33 @@ const validAddons = {
 };
 
 // Connect & Sync ELTEO Menu to Aiven Cloud MySQL
-db.getConnection((err, conn) => {
-    if (err) {
-        console.error('❌ Cloud DB connection failed (Local Fallback Mode):', err.message);
-        isDbConnected = false;
-    } else {
-        console.log('✅ Connected to Aiven Cloud MySQL Database!');
-        isDbConnected = true;
-        conn.query("ALTER TABLE orders ADD COLUMN payment_method VARCHAR(50) DEFAULT 'Cash / Counter'", () => {});
-        conn.query("ALTER TABLE orders ADD COLUMN items_summary TEXT NULL", () => {});
+if (!hasDbConfig) {
+    console.warn('⚠️ DB_HOST is not set. Running in Local Fallback Mode (data is lost on restart).');
+} else {
+    db.getConnection((err, conn) => {
+        if (err) {
+            console.error('❌ Cloud DB connection failed (Local Fallback Mode):', err.message);
+            isDbConnected = false;
+        } else {
+            console.log('✅ Connected to Aiven Cloud MySQL Database!');
+            isDbConnected = true;
+            conn.query("ALTER TABLE orders ADD COLUMN payment_method VARCHAR(50) DEFAULT 'Cash / Counter'", () => {});
+            conn.query('ALTER TABLE orders ADD COLUMN items_summary TEXT NULL', () => {});
 
-        conn.query('SELECT COUNT(*) AS cnt FROM menu', (qErr, rows) => {
-            if (!qErr && rows && rows[0].cnt <= 6) {
-                conn.query('DELETE FROM menu', () => {
+            // Seed menu ONLY when the table is empty
+            conn.query('SELECT COUNT(*) AS cnt FROM menu', (qErr, rows) => {
+                if (!qErr && rows && rows[0].cnt === 0) {
                     const values = defaultMenu.map(m => [m.id, m.name, m.price, m.category, m.image_url]);
-                    conn.query('INSERT INTO menu (id, name, price, category, image_url) VALUES ?', [values], () => {
-                        console.log('✅ Seeded ELTEO\'S official 61-item menu to Cloud MySQL!');
+                    conn.query('INSERT INTO menu (id, name, price, category, image_url) VALUES ?', [values], (iErr) => {
+                        if (iErr) console.error('Menu seed failed:', iErr.message);
+                        else console.log("✅ Seeded ELTEO'S official 61-item menu to Cloud MySQL!");
                     });
-                });
-            }
-            conn.release();
-        });
-    }
-});
+                }
+                conn.release();
+            });
+        }
+    });
+}
 
 // Server-side Price Verification & Summary Builder
 async function calculateVerifiedOrder(items) {
@@ -235,7 +270,7 @@ async function calculateVerifiedOrder(items) {
     };
 }
 
-// Menu Routes (Read, Create, Update, Delete)
+// Menu Routes (Read is public; Create, Update, Delete need admin if ADMIN_TOKEN is set)
 app.get('/api/menu', (req, res) => {
     if (!isDbConnected) return res.json(defaultMenu);
     db.query('SELECT * FROM menu ORDER BY id ASC', (err, results) => {
@@ -244,11 +279,11 @@ app.get('/api/menu', (req, res) => {
     });
 });
 
-app.post('/api/menu', (req, res) => {
+app.post('/api/menu', requireAdmin, (req, res) => {
     const name = String(req.body.name || '').trim();
     const price = parseFloat(req.body.price);
     const category = String(req.body.category || 'SOLO MEALS').trim().toUpperCase();
-    const image_url = String(req.body.image_url || '').trim() || 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop';
+    const image_url = String(req.body.image_url || '').trim() || DEFAULT_IMAGE;
 
     if (!name || isNaN(price) || price <= 0) {
         return res.status(400).json({ error: 'Valid meal name and price are required.' });
@@ -271,12 +306,12 @@ app.post('/api/menu', (req, res) => {
     });
 });
 
-app.put('/api/menu/:id', (req, res) => {
+app.put('/api/menu/:id', requireAdmin, (req, res) => {
     const menuId = parseInt(req.params.id, 10);
     const name = String(req.body.name || '').trim();
     const price = parseFloat(req.body.price);
     const category = String(req.body.category || 'SOLO MEALS').trim().toUpperCase();
-    const image_url = String(req.body.image_url || '').trim() || 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop';
+    const image_url = String(req.body.image_url || '').trim() || DEFAULT_IMAGE;
 
     if (isNaN(menuId) || !name || isNaN(price) || price <= 0) {
         return res.status(400).json({ error: 'Invalid menu data.' });
@@ -300,7 +335,7 @@ app.put('/api/menu/:id', (req, res) => {
     });
 });
 
-app.delete('/api/menu/:id', (req, res) => {
+app.delete('/api/menu/:id', requireAdmin, (req, res) => {
     const menuId = parseInt(req.params.id, 10);
     if (isNaN(menuId)) return res.status(400).json({ error: 'Invalid menu ID.' });
 
@@ -320,7 +355,7 @@ app.delete('/api/menu/:id', (req, res) => {
 });
 
 // Orders Routes
-app.get('/api/orders', (req, res) => {
+app.get('/api/orders', requireAdmin, (req, res) => {
     if (!isDbConnected) return res.json(inMemoryOrders);
     db.query('SELECT * FROM orders ORDER BY id DESC', (err, results) => {
         if (err) return res.json(inMemoryOrders);
@@ -345,26 +380,22 @@ app.get('/api/orders/:id', (req, res) => {
 // Place Cash / Counter or Direct QRPh Order
 app.post('/api/orders', orderRateLimiter, async (req, res) => {
     const tableNum = Math.min(99, Math.max(1, parseInt(req.body.table_number, 10) || 1));
-    const items = req.body.items || [];
-    const rawTotal = parseFloat(req.body.total_amount) || 0;
-    const payMethod = req.body.payment_method || 'Cash / Pay at Counter';
+    const items = req.body.items;
+    const payMethod = String(req.body.payment_method || 'Cash / Pay at Counter').slice(0, 50);
 
-    let finalTotal = rawTotal;
-    let itemsSummary = 'Standard Meal Order';
-    let verifiedItems = items;
-
-    if (Array.isArray(items) && items.length > 0) {
-        const verified = await calculateVerifiedOrder(items);
-        if (verified.verifiedTotal > 0) {
-            finalTotal = verified.verifiedTotal;
-            itemsSummary = verified.itemsSummary;
-            verifiedItems = verified.verifiedItems;
-        }
+    // Never trust the client total: always rebuild it from server prices
+    if (!Array.isArray(items) || items.length === 0) {
+        return res.status(400).json({ error: 'Cart is empty' });
     }
 
-    if (finalTotal <= 0) {
+    const verified = await calculateVerifiedOrder(items);
+    if (verified.verifiedTotal <= 0) {
         return res.status(400).json({ error: 'Invalid order total.' });
     }
+
+    const finalTotal = verified.verifiedTotal;
+    const itemsSummary = verified.itemsSummary;
+    const verifiedItems = verified.verifiedItems;
 
     if (!isDbConnected) {
         const newOrder = {
@@ -400,7 +431,7 @@ app.post('/api/orders', orderRateLimiter, async (req, res) => {
     });
 });
 
-app.put('/api/orders/:id/status', (req, res) => {
+app.put('/api/orders/:id/status', requireAdmin, (req, res) => {
     const allowedStatuses = ['Pending', 'Preparing', 'Completed', 'Cancelled'];
     const { status } = req.body;
     const orderId = parseInt(req.params.id, 10);
@@ -421,7 +452,9 @@ app.put('/api/orders/:id/status', (req, res) => {
     });
 });
 
-// PayMongo Online Checkout Endpoint (Checkout Session + Payment Link Fallback)
+// PayMongo Online Checkout Endpoint
+// Individual accounts only have QRPh enabled (GCash / Maya / Card need a business account).
+// If you later upgrade, set PAYMONGO_METHODS in Render, e.g.  qrph,gcash,paymaya,card
 app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const { items, table_number } = req.body;
     const tableNum = Math.min(99, Math.max(1, parseInt(table_number, 10) || 1));
@@ -439,6 +472,11 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     if (!PAYMONGO_SECRET_KEY) {
         return res.status(500).json({ error: 'PAYMONGO_SECRET_KEY is not set in Render Environment Variables.' });
     }
+
+    const paymentMethods = (process.env.PAYMONGO_METHODS || 'qrph')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
 
     let recordedOrderId = Math.floor(1000 + Math.random() * 9000);
     if (isDbConnected) {
@@ -493,7 +531,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
                         send_email_receipt: false,
                         show_description: true,
                         show_line_items: true,
-                        payment_method_types: ['gcash', 'paymaya', 'card'],
+                        payment_method_types: paymentMethods,
                         line_items,
                         description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
                         success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
@@ -513,7 +551,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
             });
         }
 
-        console.warn('Checkout session fallback to /v1/links:', JSON.stringify(checkoutData));
+        console.warn('Checkout session failed, fallback to /v1/links:', JSON.stringify(checkoutData));
 
         // 2. Fallback to PayMongo Payment Links (/v1/links)
         const linkRes = await fetch('https://api.paymongo.com/v1/links', {
@@ -549,10 +587,11 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
             checkoutData?.errors?.[0]?.detail ||
             'Failed to create PayMongo payment link';
 
-        console.error('PayMongo Link Error Details:', JSON.stringify(linkData, null, 2));
-        return res.status(linkRes.status || checkoutRes.status || 400).json({
-            error: errDetail,
-            details: { checkoutData, linkData }
+        console.error('PayMongo Link Error Details:', JSON.stringify({ checkoutData, linkData }, null, 2));
+
+        // 502 (bad gateway) so the frontend does not confuse PayMongo's error with a missing route (404)
+        return res.status(502).json({
+            error: `PayMongo error: ${errDetail}`
         });
     } catch (error) {
         console.error('PayMongo Checkout Server Error:', error);
@@ -562,7 +601,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
 
 // QR Code Generator Route
 app.get('/qr/:tableNumber', async (req, res) => {
-    const tableNumber = parseInt(req.params.tableNumber, 10) || 1;
+    const tableNumber = Math.min(99, Math.max(1, parseInt(req.params.tableNumber, 10) || 1));
     const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
     const targetUrl = `${baseUrl}/?table=${tableNumber}`;
 
