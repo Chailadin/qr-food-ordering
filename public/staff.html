@@ -201,6 +201,19 @@
         .sold-meal-name { font-size: 12px; font-weight: 700; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .sold-meal-count { display: inline-block; background: rgba(16, 185, 129, 0.2); color: #34d399; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 99px; }
 
+        .menu-admin-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: var(--bg-card-inner);
+            border: 1px solid var(--border-slate);
+            padding: 10px 14px;
+            border-radius: 12px;
+            margin-bottom: 8px;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
         @media (max-width: 960px) {
             body { flex-direction: column; }
             .sidebar { width: 100%; height: auto; position: static; flex-direction: row; align-items: center; padding: 14px; }
@@ -429,10 +442,8 @@
                 <select id="menu-category" style="width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--border-slate); background: var(--bg-card-inner);">
                     <option value="SOLO MEALS">SOLO MEALS</option>
                     <option value="PLATTERS">PLATTERS</option>
-                    <option value="SNACKS">SNACKS</option>
-                    <option value="DESSERT">DESSERT</option>
+                    <option value="SNACKS & DESSERTS">SNACKS & DESSERTS</option>
                     <option value="DRINKS">DRINKS</option>
-                    <option value="ELTEOS DRINKS">ELTEOS DRINKS</option>
                 </select>
             </div>
 
@@ -462,6 +473,11 @@
         };
 
         let currentMenuCache = [];
+        let dismissedOrderIds = new Set(JSON.parse(localStorage.getItem('elteo_dismissed_orders') || '[]'));
+
+        function saveDismissedOrders() {
+            localStorage.setItem('elteo_dismissed_orders', JSON.stringify(Array.from(dismissedOrderIds)));
+        }
 
         function initTheme() {
             const saved = localStorage.getItem('elteo_theme');
@@ -620,111 +636,115 @@
                 document.getElementById('status-donut').style.background =
                     `conic-gradient(var(--emerald) 0% ${pComp}%, var(--cyan-accent) ${pComp}% ${pComp + pPrep}%, var(--pink-accent) ${pComp + pPrep}% 100%)`;
 
+                const activeOrders = validOrders.filter(o => {
+                    const st = (o.status || 'Pending').toLowerCase();
+                    if (st === 'completed' || st === 'cancelled') return false;
+                    if (dismissedOrderIds.has(String(o.id))) return false;
+                    return true;
+                });
+
                 const container = document.getElementById('orders-container');
-                if (validOrders.length === 0) {
-                    container.innerHTML = '<p style="color: var(--text-muted); font-size: 13px;">No orders in queue yet.</p>';
+                if (activeOrders.length === 0) {
+                    container.innerHTML = '<p style="color: var(--text-muted); font-size: 13px;">No active orders in queue.</p>';
                     return;
                 }
 
-                container.innerHTML = validOrders.map(o => {
+                container.innerHTML = activeOrders.map(o => {
                     const st = o.status || 'Pending';
                     const badgeClass = 'badge-' + st.toLowerCase();
-                    const payBadge = o.payment_method
-                        ? `<span style="font-size: 11px; color: #38bdf8; font-weight: 700;">• ${o.payment_method}</span>`
-                        : '';
-                    const itemsText = o.items_summary
-                        ? `<div style="font-size: 12px; color: var(--text-main); margin-top: 4px; font-weight: 600;">Meals: ${o.items_summary}</div>`
-                        : '';
-
                     return `
-                        <div class="order-row">
+                        <div class="order-row" id="order-row-${o.id}">
                             <div>
-                                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                    <strong style="font-size: 14px;">Order #${o.id}</strong>
-                                    <span style="font-size: 12px; color: var(--text-muted);">Table ${o.table_number}</span>
-                                    <span class="badge ${badgeClass}">${st}</span>
-                                    ${payBadge}
+                                <div style="font-size: 14px; font-weight: 800;">
+                                    Order #${o.id} • Table ${o.table_number}
+                                    <span class="badge ${badgeClass}" style="margin-left: 6px;">${st}</span>
                                 </div>
-                                ${itemsText}
                                 <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">
-                                    Total: <strong style="color: #34d399;">₱${Number(o.total_amount).toFixed(2)}</strong>
+                                    ${o.items_summary || 'Standard Meal Order'}
+                                </div>
+                                <div style="font-size: 12px; color: var(--emerald); font-weight: 700; margin-top: 2px;">
+                                    ₱${Number(o.total_amount).toFixed(2)} • ${o.payment_method || 'Cash / Counter'}
                                 </div>
                             </div>
-                            <div class="no-print" style="display: flex; gap: 6px; flex-wrap: wrap;">
-                                <button type="button" class="btn-action" style="background: #0284c7;" onclick="updateStatus(${o.id}, 'Preparing')">Preparing</button>
-                                <button type="button" class="btn-action" style="background: #059669;" onclick="updateStatus(${o.id}, 'Completed')">Complete</button>
-                                <button type="button" class="btn-action" style="background: #b91c1c;" onclick="updateStatus(${o.id}, 'Cancelled')">Cancel</button>
+                            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                <button type="button" class="btn-action" style="background: #0284c7;" onclick="updateOrderStatus(${o.id}, 'Preparing')">Preparing</button>
+                                <button type="button" class="btn-action" style="background: #059669;" onclick="updateOrderStatus(${o.id}, 'Completed')">Completed</button>
+                                <button type="button" class="btn-action" style="background: #dc2626;" onclick="updateOrderStatus(${o.id}, 'Cancelled')">Cancel</button>
                             </div>
                         </div>
                     `;
                 }).join('');
             } catch (err) {
                 console.error('Dashboard sync error:', err);
-                document.getElementById('sync-status').innerText = 'Retrying connection...';
+                document.getElementById('sync-status').innerText = 'Sync issue • Retrying...';
             }
         }
 
-        function updateStatus(id, status) {
-            fetch(`/api/orders/${id}/status`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status })
-            })
-            .then(() => refreshDashboard())
-            .catch(err => console.error('Error updating status:', err));
+        async function updateOrderStatus(orderId, newStatus) {
+            if (newStatus === 'Completed' || newStatus === 'Cancelled') {
+                dismissedOrderIds.add(String(orderId));
+                saveDismissedOrders();
+                const rowEl = document.getElementById(`order-row-${orderId}`);
+                if (rowEl) rowEl.remove();
+            }
+
+            try {
+                const res = await fetch(`/api/orders/${orderId}/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: newStatus })
+                });
+                if (res.ok) {
+                    refreshDashboard();
+                }
+            } catch (err) {
+                console.error('Status update error:', err);
+            }
         }
 
         function renderAdminMenuList(menu) {
             currentMenuCache = Array.isArray(menu) ? menu : [];
-            const container = document.getElementById('admin-menu-list');
-            if (!container) return;
-
+            const box = document.getElementById('admin-menu-list');
             if (!currentMenuCache.length) {
-                container.innerHTML = '<p style="font-size: 13px; color: var(--text-muted);">No menu items found.</p>';
+                box.innerHTML = '<p style="font-size: 13px; color: var(--text-muted);">No menu items found.</p>';
                 return;
             }
 
-            container.innerHTML = currentMenuCache.map(item => `
-                <div class="order-row">
-                    <div style="display: flex; align-items: center; gap: 12px; flex: 1; min-width: 200px;">
-                        <img src="${item.image_url || guessPhoto(item.name)}" alt="${item.name}" style="width: 46px; height: 46px; object-fit: cover; border-radius: 8px;">
-                        <div>
-                            <div style="font-size: 13px; font-weight: 800;">${item.name}</div>
-                            <div style="font-size: 11px; color: var(--text-muted);">
-                                ${(item.category || 'MEAL').toUpperCase()} • <strong style="color: #34d399;">₱${Number(item.price).toFixed(2)}</strong>
-                            </div>
-                        </div>
+            box.innerHTML = currentMenuCache.map(item => `
+                <div class="menu-admin-row">
+                    <div>
+                        <strong style="font-size: 14px;">${item.name}</strong>
+                        <span style="font-size: 11px; color: var(--text-muted); margin-left: 8px;">${item.category}</span>
+                        <div style="font-size: 13px; color: #34d399; font-weight: 700;">₱${Number(item.price).toFixed(2)}</div>
                     </div>
-
-                    <div class="no-print" style="display: flex; gap: 8px;">
-                        <button type="button" class="btn-action" style="background: #0284c7;" onclick="openMenuModal(${item.id})">Edit</button>
-                        <button type="button" class="btn-action" style="background: #dc2626;" onclick="deleteMenuItem(${item.id}, '${String(item.name).replace(/'/g, "\\'")}')">Delete</button>
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" class="btn-action" style="background: #0284c7;" onclick="openEditMenuModal(${item.id})">Edit</button>
+                        <button type="button" class="btn-action" style="background: #dc2626;" onclick="deleteMenuItem(${item.id})">Delete</button>
                     </div>
                 </div>
             `).join('');
         }
 
-        function openMenuModal(id = null) {
-            const modal = document.getElementById('menu-modal');
-            const title = document.getElementById('menu-modal-title');
-            document.getElementById('menu-edit-id').value = id || '';
+        function openMenuModal() {
+            document.getElementById('menu-modal-title').innerText = 'Add Menu Item';
+            document.getElementById('menu-edit-id').value = '';
+            document.getElementById('menu-name').value = '';
+            document.getElementById('menu-price').value = '';
+            document.getElementById('menu-category').value = 'SOLO MEALS';
+            document.getElementById('menu-image').value = '';
+            document.getElementById('menu-modal').style.display = 'flex';
+        }
 
-            if (id) {
-                const item = currentMenuCache.find(m => Number(m.id) === Number(id));
-                title.innerText = 'Update Menu Item';
-                document.getElementById('menu-name').value = item ? item.name : '';
-                document.getElementById('menu-price').value = item ? item.price : '';
-                document.getElementById('menu-category').value = item ? (item.category || 'SOLO MEALS').toUpperCase() : 'SOLO MEALS';
-                document.getElementById('menu-image').value = item ? (item.image_url || '') : '';
-            } else {
-                title.innerText = 'Add Menu Item';
-                document.getElementById('menu-name').value = '';
-                document.getElementById('menu-price').value = '';
-                document.getElementById('menu-category').value = 'SOLO MEALS';
-                document.getElementById('menu-image').value = '';
-            }
-
-            modal.style.display = 'flex';
+        function openEditMenuModal(id) {
+            const item = currentMenuCache.find(m => m.id === id);
+            if (!item) return;
+            document.getElementById('menu-modal-title').innerText = 'Edit Menu Item';
+            document.getElementById('menu-edit-id').value = item.id;
+            document.getElementById('menu-name').value = item.name;
+            document.getElementById('menu-price').value = item.price;
+            document.getElementById('menu-category').value = item.category || 'SOLO MEALS';
+            document.getElementById('menu-image').value = item.image_url || '';
+            document.getElementById('menu-modal').style.display = 'flex';
         }
 
         function closeMenuModal() {
@@ -732,7 +752,7 @@
         }
 
         async function saveMenuItem() {
-            const id = document.getElementById('menu-edit-id').value;
+            const editId = document.getElementById('menu-edit-id').value;
             const name = document.getElementById('menu-name').value.trim();
             const price = parseFloat(document.getElementById('menu-price').value);
             const category = document.getElementById('menu-category').value;
@@ -743,8 +763,8 @@
                 return;
             }
 
-            const url = id ? `/api/menu/${id}` : '/api/menu';
-            const method = id ? 'PUT' : 'POST';
+            const url = editId ? `/api/menu/${editId}` : '/api/menu';
+            const method = editId ? 'PUT' : 'POST';
 
             try {
                 const res = await fetch(url, {
@@ -764,19 +784,15 @@
             }
         }
 
-        async function deleteMenuItem(id, name) {
-            if (!confirm(`Delete "${name}" from the menu?`)) return;
-
+        async function deleteMenuItem(id) {
+            if (!confirm('Delete this menu item?')) return;
             try {
                 const res = await fetch(`/api/menu/${id}`, { method: 'DELETE' });
-                const data = await res.json();
-                if (!res.ok) {
-                    alert(data.error || 'Failed to delete menu item.');
-                    return;
+                if (res.ok) {
+                    refreshDashboard();
                 }
-                refreshDashboard();
             } catch (err) {
-                alert('Error deleting menu item.');
+                alert('Failed to delete menu item.');
             }
         }
     </script>
