@@ -95,20 +95,19 @@ const db = mysql.createPool({
     keepAliveInitialDelay: 10000
 });
 
-// ELTEO'S Official Menu & Add-ons
+// ELTEO'S Official Menu & Add-ons (Matched per item)
 const IMG = (id) => `https://images.unsplash.com/photo-${id}?w=500&auto=format&fit=crop`;
-const SHAKE = IMG('1572490122747-3968b75cc699');
 
 let defaultMenu = [
     // SOLO MEALS (With Rice)
     { id: 1, name: 'Sizzling Pork Sisig (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1555939594-58d7cb561ad1') },
-    { id: 2, name: 'Sizzling Breaded Porkchop (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1604908176997-125f25cc6f3d') },
-    { id: 3, name: 'Sizzling Burger Steak (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1568901346375-23c9450c58cd') },
+    { id: 2, name: 'Sizzling Breaded Porkchop (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1432139555190-58524dae6a55') },
+    { id: 3, name: 'Sizzling Burger Steak (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1529692236671-f1f6cf9683ba') },
     { id: 4, name: 'Sizzling Buffalo Wings (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1608039755401-742074f0548d') },
     { id: 5, name: 'Sizzling Hungarian Sausage (Solo)', price: 150.00, category: 'SOLO MEALS', image_url: IMG('1544025162-d76694265947') },
     { id: 6, name: 'Pork Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1604908176997-125f25cc6f3d') },
     { id: 7, name: 'Chicken Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: IMG('1626645738196-c2a7c87a8f58') },
-    { id: 8, name: 'Fried Chicken Barbecue (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1626645738196-c2a7c87a8f58') },
+    { id: 8, name: 'Fried Chicken Barbecue (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1598515214211-89d3c73ae83b') },
     { id: 9, name: 'Chicken Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1604908176997-125f25cc6f3d') },
     { id: 10, name: 'Chicken Inasal (Solo)', price: 140.00, category: 'SOLO MEALS', image_url: IMG('1598103442097-8b74394b95c6') },
     { id: 11, name: 'Fish Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: IMG('1519708227418-c8fd9a32b7a2') },
@@ -122,24 +121,24 @@ let defaultMenu = [
     { id: 17, name: 'Fish Fillet Platter', price: 225.00, category: 'PLATTERS', image_url: IMG('1519708227418-c8fd9a32b7a2') },
     { id: 18, name: 'Sinigang na Baboy Platter', price: 350.00, category: 'PLATTERS', image_url: IMG('1547592166-23ac45744acd') },
     { id: 19, name: 'Sizzling Sisig Platter', price: 185.00, category: 'PLATTERS', image_url: IMG('1555939594-58d7cb561ad1') },
-    { id: 20, name: 'Lumpia Shanghai Platter', price: 180.00, category: 'PLATTERS', image_url: IMG('1544025162-d76694265947') },
+    { id: 20, name: 'Lumpia Shanghai Platter', price: 180.00, category: 'PLATTERS', image_url: IMG('1606491956689-2ea866880c84') },
     { id: 21, name: 'Liempo Platter', price: 320.00, category: 'PLATTERS', image_url: IMG('1529193591184-b1d58069ecdd') },
-    { id: 22, name: 'Tinolang Manok Platter', price: 330.00, category: 'PLATTERS', image_url: IMG('1547592166-23ac45744acd') },
+    { id: 22, name: 'Tinolang Manok Platter', price: 330.00, category: 'PLATTERS', image_url: IMG('1604908176997-125f25cc6f3d') },
     { id: 23, name: 'Buffalo Wings Platter', price: 330.00, category: 'PLATTERS', image_url: IMG('1608039755401-742074f0548d') },
-    { id: 24, name: 'Fried Chicken Barbecue Platter', price: 350.00, category: 'PLATTERS', image_url: IMG('1626645738196-c2a7c87a8f58') },
+    { id: 24, name: 'Fried Chicken Barbecue Platter', price: 350.00, category: 'PLATTERS', image_url: IMG('1598515214211-89d3c73ae83b') },
     { id: 25, name: 'Beef Steak Platter', price: 250.00, category: 'PLATTERS', image_url: IMG('1546069901-ba9599a7e63c') },
     { id: 26, name: 'Chopsuey Platter', price: 270.00, category: 'PLATTERS', image_url: IMG('1512621776951-a57141f2eefd') },
-    { id: 27, name: 'Bam-e Platter', price: 270.00, category: 'PLATTERS', image_url: IMG('1569718212165-3a8278d5f624') },
+    { id: 27, name: 'Bam-e Platter', price: 270.00, category: 'PLATTERS', image_url: IMG('1585032226651-759b368d7246') },
     { id: 28, name: 'Lomi Platter', price: 200.00, category: 'PLATTERS', image_url: IMG('1569718212165-3a8278d5f624') },
     { id: 29, name: 'Rice Platter (Add-On)', price: 150.00, category: 'PLATTERS', image_url: IMG('1516684732162-798a0062be99') },
 
     // SNACKS & DESSERTS
     { id: 30, name: 'French Fries', price: 55.00, category: 'SNACKS & DESSERTS', image_url: IMG('1573080496219-bb080dd4f877') },
-    { id: 31, name: 'French Fries (Cheese / Sour Cream)', price: 60.00, category: 'SNACKS & DESSERTS', image_url: IMG('1573080496219-bb080dd4f877') },
+    { id: 31, name: 'French Fries (Cheese / Sour Cream)', price: 60.00, category: 'SNACKS & DESSERTS', image_url: IMG('1630384060421-cb20d0e0649d') },
     { id: 32, name: "Elteo's Burger", price: 155.00, category: 'SNACKS & DESSERTS', image_url: IMG('1568901346375-23c9450c58cd') },
     { id: 33, name: "Elteo's Crispy Chicken Burger", price: 155.00, category: 'SNACKS & DESSERTS', image_url: IMG('1553979459-d2229ba7433b') },
     { id: 34, name: 'Carbonara', price: 180.00, category: 'SNACKS & DESSERTS', image_url: IMG('1612874742237-6526221588e3') },
-    { id: 35, name: 'Fries Overload (Beef/Chicken/Pork)', price: 180.00, category: 'SNACKS & DESSERTS', image_url: IMG('1573080496219-bb080dd4f877') },
+    { id: 35, name: 'Fries Overload (Beef/Chicken/Pork)', price: 180.00, category: 'SNACKS & DESSERTS', image_url: IMG('1585109649139-366815a0d713') },
     { id: 36, name: 'Nachos Overload (Beef/Chicken/Pork)', price: 200.00, category: 'SNACKS & DESSERTS', image_url: IMG('1513456852971-30c0b8199d4d') },
     { id: 37, name: 'Halo-halo', price: 95.00, category: 'SNACKS & DESSERTS', image_url: IMG('1563805042-7684c019e1cb') },
     { id: 38, name: 'Mais Con Yelo', price: 85.00, category: 'SNACKS & DESSERTS', image_url: IMG('1488477181946-6428a0291777') },
@@ -149,24 +148,24 @@ let defaultMenu = [
     { id: 40, name: 'Cafe Latte', price: 70.00, category: 'DRINKS', image_url: IMG('1541167760496-162955ed8a9f') },
     { id: 41, name: 'Chocolate Milk', price: 60.00, category: 'DRINKS', image_url: IMG('1542990253-0d0f5be5f0ed') },
     { id: 42, name: 'Matcha Latte', price: 60.00, category: 'DRINKS', image_url: IMG('1515823064-d6e0c04616a7') },
-    { id: 43, name: 'Citrus Tea (Hot / Healthy Option)', price: 59.00, category: 'DRINKS', image_url: IMG('1556679343-c7306c1976bc') },
+    { id: 43, name: 'Citrus Tea (Hot / Healthy Option)', price: 59.00, category: 'DRINKS', image_url: IMG('1576092768241-dec231879fc3') },
     { id: 44, name: 'Citrus Tea (Iced / Healthy Option)', price: 59.00, category: 'DRINKS', image_url: IMG('1556679343-c7306c1976bc') },
-    { id: 45, name: 'Mango Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 46, name: 'Mango Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 47, name: 'Avocado Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 48, name: 'Avocado Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 49, name: 'Cookies & Cream Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 50, name: 'Cookies & Cream Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 51, name: 'Buko Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 52, name: 'Buko Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 53, name: 'Vanilla Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 54, name: 'Vanilla Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 55, name: 'Coffee Crumble Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
-    { id: 56, name: 'Coffee Crumble Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 45, name: 'Mango Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1546173159-315724a31696') },
+    { id: 46, name: 'Mango Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1546173159-315724a31696') },
+    { id: 47, name: 'Avocado Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1623065422902-30a2d299bbe4') },
+    { id: 48, name: 'Avocado Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1623065422902-30a2d299bbe4') },
+    { id: 49, name: 'Cookies & Cream Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1572490122747-3968b75cc699') },
+    { id: 50, name: 'Cookies & Cream Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1572490122747-3968b75cc699') },
+    { id: 51, name: 'Buko Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1553530666-ba11a7da3888') },
+    { id: 52, name: 'Buko Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1553530666-ba11a7da3888') },
+    { id: 53, name: 'Vanilla Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1579954115545-a95591f28bfc') },
+    { id: 54, name: 'Vanilla Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1579954115545-a95591f28bfc') },
+    { id: 55, name: 'Coffee Crumble Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: '/images/coffee-crumble-shake.jpg' },
+    { id: 56, name: 'Coffee Crumble Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: '/images/coffee-crumble-shake.jpg' },
     { id: 57, name: 'Iced Tea Pitcher', price: 110.00, category: 'DRINKS', image_url: IMG('1556679343-c7306c1976bc') },
     { id: 58, name: 'Cucumber Lemonade Pitcher', price: 110.00, category: 'DRINKS', image_url: IMG('1513558161293-cdaf765ed2fd') },
     { id: 59, name: 'Mismo', price: 30.00, category: 'DRINKS', image_url: IMG('1622483767028-3f66f32aef97') },
-    { id: 60, name: 'Softdrinks in Can', price: 55.00, category: 'DRINKS', image_url: IMG('1622483767028-3f66f32aef97') },
+    { id: 60, name: 'Softdrinks in Can', price: 55.00, category: 'DRINKS', image_url: IMG('1581006852262-e4307cf6283a') },
     { id: 61, name: 'Bottled Water', price: 20.00, category: 'DRINKS', image_url: IMG('1548839140-29a749e1cf4d') }
 ];
 
@@ -195,13 +194,17 @@ if (!hasDbConfig) {
             conn.query("ALTER TABLE orders ADD COLUMN payment_method VARCHAR(50) DEFAULT 'Cash / Counter'", () => {});
             conn.query('ALTER TABLE orders ADD COLUMN items_summary TEXT NULL', () => {});
 
-            // Seed menu ONLY when the table is empty
+            // Seed menu when empty, or sync image_url if already populated
             conn.query('SELECT COUNT(*) AS cnt FROM menu', (qErr, rows) => {
                 if (!qErr && rows && rows[0].cnt === 0) {
                     const values = defaultMenu.map(m => [m.id, m.name, m.price, m.category, m.image_url]);
                     conn.query('INSERT INTO menu (id, name, price, category, image_url) VALUES ?', [values], (iErr) => {
                         if (iErr) console.error('Menu seed failed:', iErr.message);
                         else console.log("✅ Seeded ELTEO'S official 61-item menu to Cloud MySQL!");
+                    });
+                } else if (!qErr) {
+                    defaultMenu.forEach(m => {
+                        conn.query('UPDATE menu SET image_url = ? WHERE id = ?', [m.image_url, m.id], () => {});
                     });
                 }
                 conn.release();
@@ -689,79 +692,80 @@ app.get('/api/pay-status/:orderId', orderRateLimiter, async (req, res) => {
         if (status === 'succeeded') {
             await markOrderPaid(parseInt(req.params.orderId, 10));
         }
-        res.json({ status });
+        return res.json({ status });
     } catch (e) {
-        res.status(500).json({ error: e.message });
+        return res.status(502).json({ error: e.message });
     }
 });
 
-// Fallback QRPh payment page
-app.get('/pay/:orderId', (req, res) => {
-    const orderId = String(req.params.orderId);
-    const session = paySessions.get(orderId);
-    if (!session) {
-        return res.status(404).send('<h2>Payment session expired or not found.</h2>');
+// Own QR payment page (/pay/:orderId?t=<token>)
+app.get('/pay/:orderId', async (req, res) => {
+    const session = paySessions.get(String(req.params.orderId));
+    if (!session || !req.query.t || req.query.t !== session.token) {
+        return res.status(404).send('Payment session expired or not found. Please place your order again.');
     }
+
+    let qrDataUrl = session.qr;
+    if (!qrDataUrl.startsWith('data:')) {
+        try {
+            qrDataUrl = await QRCode.toDataURL(qrDataUrl, { width: 280, margin: 1 });
+        } catch (e) {
+            return res.status(500).send('Failed to render QR code.');
+        }
+    }
+
+    const orderId = parseInt(req.params.orderId, 10);
+    const amountStr = Number(session.amount).toFixed(2);
+    const tableNum = session.table;
 
     res.send(`<!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ELTEO — Pay Order #${orderId}</title>
-    <style>
-        body { font-family: sans-serif; background: #0f0a0a; color: #f8fafc; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 16px; }
-        .card { background: #1a1212; border: 1px solid #2e2020; border-radius: 18px; padding: 24px; max-width: 380px; width: 100%; text-align: center; }
-        img { width: 220px; height: 220px; border-radius: 12px; background: #fff; padding: 10px; margin: 16px auto; display: block; }
-        .amt { font-size: 26px; font-weight: 800; color: #34d399; margin: 8px 0; }
-        .btn { display: inline-block; margin-top: 14px; background: #e4002b; color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 10px; font-weight: 700; }
-    </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ELTEO'S — Pay Order #${orderId}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+  .card { background: #1e293b; border-radius: 16px; padding: 28px; max-width: 380px; width: 100%; text-align: center; box-shadow: 0 20px 40px rgba(0,0,0,.4); }
+  .brand { font-size: 13px; letter-spacing: 2px; color: #f59e0b; font-weight: 700; }
+  .amount { font-size: 32px; font-weight: 800; margin: 10px 0 4px; color: #38bdf8; }
+  .meta { font-size: 13px; color: #94a3b8; margin-bottom: 20px; }
+  .qr-box { background: #ffffff; padding: 14px; border-radius: 12px; display: inline-block; }
+  .qr-box img { display: block; width: 240px; height: 240px; }
+  .status { margin-top: 18px; font-size: 14px; color: #fbbf24; }
+  .paid { color: #4ade80; font-weight: 700; }
+  .btn { display: inline-block; margin-top: 18px; padding: 10px 18px; border-radius: 8px; background: #334155; color: #f8fafc; text-decoration: none; font-size: 14px; }
+</style>
 </head>
 <body>
-    <div class="card">
-        <div style="font-size: 12px; color: #a1a1aa;">Table ${session.table} • Order #${orderId}</div>
-        <h2 style="margin-top: 6px;">Scan QRPh to Pay</h2>
-        <div class="amt">₱${Number(session.amount).toFixed(2)}</div>
-        <img src="${session.qr}" alt="QRPh Payment Code">
-        <div id="pay-msg" style="font-size: 13px; color: #fbbf24;">Waiting for payment...</div>
-        <a class="btn" href="/?table=${session.table}&status=success&orderId=${orderId}">Back to ELTEO</a>
-    </div>
-    <script>
-        setInterval(async () => {
-            try {
-                const r = await fetch('/api/pay-status/${orderId}');
-                const d = await r.json();
-                if (d.status === 'succeeded') {
-                    document.getElementById('pay-msg').style.color = '#34d399';
-                    document.getElementById('pay-msg').textContent = 'Payment received! Thank you.';
-                }
-            } catch (_) {}
-        }, 3000);
-    </script>
+  <div class="card">
+    <div class="brand">ELTEO'S QR ORDERING</div>
+    <div class="amount">₱${amountStr}</div>
+    <div class="meta">Table ${tableNum} &bull; Order #${orderId}</div>
+    <div class="qr-box"><img src="${qrDataUrl}" alt="QRPh Payment Code" /></div>
+    <div id="status" class="status">Scan with GCash, Maya, or any banking app (QRPh)</div>
+    <a class="btn" href="/?table=${tableNum}">Back to Menu</a>
+  </div>
+<script>
+  const statusEl = document.getElementById('status');
+  const timer = setInterval(async () => {
+    try {
+      const r = await fetch('/api/pay-status/${orderId}');
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d.status === 'succeeded') {
+        clearInterval(timer);
+        statusEl.innerHTML = '<span class="paid">Payment received! Redirecting...</span>';
+        setTimeout(() => { window.location.href = '/?table=${tableNum}&status=success&orderId=${orderId}'; }, 1200);
+      }
+    } catch (_) {}
+  }, 3000);
+</script>
 </body>
 </html>`);
 });
 
-// QR Code Generator Route
-app.get('/qr/:tableNumber', async (req, res) => {
-    const tableNumber = parseInt(req.params.tableNumber, 10) || 1;
-    const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
-    const targetUrl = `${baseUrl}/?table=${tableNumber}`;
-
-    try {
-        const qrBuffer = await QRCode.toBuffer(targetUrl);
-        res.type('png');
-        res.send(qrBuffer);
-    } catch (err) {
-        console.error('QR Generation Error:', err);
-        res.status(500).send('Error generating QR Code');
-    }
-});
-
+// Start Server
 app.listen(PORT, '0.0.0.0', () => {
-    const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
-    console.log(`\n==================================================`);
-    console.log(`ELTEO Server running locally on: http://localhost:${PORT}`);
-    console.log(`Live Render Production URL: ${baseUrl}`);
-    console.log(`==================================================\n`);
+    console.log(`Server running on http://0.0.0.0:${PORT}`);
 });
