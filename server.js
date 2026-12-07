@@ -421,7 +421,7 @@ app.put('/api/orders/:id/status', (req, res) => {
     });
 });
 
-// PayMongo Online Checkout Endpoint (Redirects to PayMongo Checkout Page)
+// PayMongo Online Checkout Endpoint (Checkout Session + Payment Link Fallback)
 app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const { items, table_number } = req.body;
     const tableNum = Math.min(99, Math.max(1, parseInt(table_number, 10) || 1));
@@ -464,6 +464,13 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         });
     }
 
+    const authHeader = 'Basic ' + Buffer.from(PAYMONGO_SECRET_KEY + ':').toString('base64');
+    const protocol = req.get('x-forwarded-proto') || req.protocol || 'https';
+    const host = req.get('host');
+    const baseUrl = `${protocol}://${host}`;
+    const amountInCentavos = Math.max(100, Math.round(verifiedTotal * 100));
+    const description = `ELTEO Table ${tableNum} Order #${recordedOrderId} - ${itemsSummary}`.slice(0, 200);
+
     const line_items = verifiedItems.map(item => ({
         currency: 'PHP',
         amount: Math.max(100, Math.round(item.price * 100)),
@@ -471,61 +478,81 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         quantity: item.quantity
     }));
 
-    const protocol = req.get('x-forwarded-proto') || req.protocol || 'https';
-    const host = req.get('host');
-    const baseUrl = `${protocol}://${host}`;
-
-    async function requestCheckoutSession(paymentMethods) {
-        const payload = {
-            data: {
-                attributes: {
-                    send_email_receipt: false,
-                    show_description: true,
-                    show_line_items: true,
-                    payment_method_types: paymentMethods,
-                    line_items,
-                    description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
-                    success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
-                    cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled`
-                }
-            }
-        };
-
-        const authHeader = 'Basic ' + Buffer.from(PAYMONGO_SECRET_KEY + ':').toString('base64');
-        const response = await fetch('https://api.paymongo.com/v1/checkout_sessions', {
+    try {
+        // 1. Try PayMongo Checkout Session first
+        const checkoutRes = await fetch('https://api.paymongo.com/v1/checkout_sessions', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
                 'Authorization': authHeader
             },
-            body: JSON.stringify(payload)
+            body: JSON.stringify({
+                data: {
+                    attributes: {
+                        send_email_receipt: false,
+                        show_description: true,
+                        show_line_items: true,
+                        payment_method_types: ['gcash', 'paymaya', 'card'],
+                        line_items,
+                        description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
+                        success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
+                        cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled`
+                    }
+                }
+            })
         });
 
-        const data = await response.json();
-        return { response, data };
-    }
+        const checkoutData = await checkoutRes.json();
+        const sessionUrl = checkoutData?.data?.attributes?.checkout_url;
 
-    try {
-        let { response, data } = await requestCheckoutSession(['gcash', 'paymaya', 'card']);
-
-        if (!response.ok) {
-            ({ response, data } = await requestCheckoutSession(['gcash', 'paymaya']));
-        }
-
-        const checkoutUrl = data?.data?.attributes?.checkout_url;
-        if (response.ok && checkoutUrl) {
+        if (checkoutRes.ok && sessionUrl) {
             return res.json({
-                checkout_url: checkoutUrl,
+                checkout_url: sessionUrl,
                 orderId: recordedOrderId
             });
         }
 
-        const pmDetail = data?.errors?.[0]?.detail || 'Failed to create payment session';
-        console.error('PayMongo API Error Details:', JSON.stringify(data, null, 2));
-        return res.status(response.status || 400).json({
-            error: pmDetail,
-            details: data
+        console.warn('Checkout session fallback to /v1/links:', JSON.stringify(checkoutData));
+
+        // 2. Fallback to PayMongo Payment Links (/v1/links)
+        const linkRes = await fetch('https://api.paymongo.com/v1/links', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'Authorization': authHeader
+            },
+            body: JSON.stringify({
+                data: {
+                    attributes: {
+                        amount: amountInCentavos,
+                        description,
+                        remarks: `Table ${tableNum} | Order #${recordedOrderId}`
+                    }
+                }
+            })
+        });
+
+        const linkData = await linkRes.json();
+        const linkUrl = linkData?.data?.attributes?.checkout_url;
+
+        if (linkRes.ok && linkUrl) {
+            return res.json({
+                checkout_url: linkUrl,
+                orderId: recordedOrderId
+            });
+        }
+
+        const errDetail =
+            linkData?.errors?.[0]?.detail ||
+            checkoutData?.errors?.[0]?.detail ||
+            'Failed to create PayMongo payment link';
+
+        console.error('PayMongo Link Error Details:', JSON.stringify(linkData, null, 2));
+        return res.status(linkRes.status || checkoutRes.status || 400).json({
+            error: errDetail,
+            details: { checkoutData, linkData }
         });
     } catch (error) {
         console.error('PayMongo Checkout Server Error:', error);
