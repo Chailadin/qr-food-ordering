@@ -22,6 +22,9 @@ app.use((req, res, next) => {
 
 app.use(cors());
 app.use(express.json({ limit: '50kb' }));
+// Menu photos can be cached by the phone (faster loading)
+app.use('/images', express.static(path.join(__dirname, 'public', 'images'), { maxAge: '7d' }));
+
 app.use(express.static(path.join(__dirname, 'public'), {
     etag: false,
     maxAge: 0,
@@ -95,19 +98,20 @@ const db = mysql.createPool({
     keepAliveInitialDelay: 10000
 });
 
-// ELTEO'S Official Menu & Add-ons (Matched per item)
+// ELTEO'S Official Menu & Add-ons
 const IMG = (id) => `https://images.unsplash.com/photo-${id}?w=500&auto=format&fit=crop`;
+const SHAKE = IMG('1572490122747-3968b75cc699');
 
 let defaultMenu = [
     // SOLO MEALS (With Rice)
     { id: 1, name: 'Sizzling Pork Sisig (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1555939594-58d7cb561ad1') },
-    { id: 2, name: 'Sizzling Breaded Porkchop (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1432139555190-58524dae6a55') },
-    { id: 3, name: 'Sizzling Burger Steak (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1529692236671-f1f6cf9683ba') },
+    { id: 2, name: 'Sizzling Breaded Porkchop (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1604908176997-125f25cc6f3d') },
+    { id: 3, name: 'Sizzling Burger Steak (Solo)', price: 115.00, category: 'SOLO MEALS', image_url: IMG('1568901346375-23c9450c58cd') },
     { id: 4, name: 'Sizzling Buffalo Wings (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1608039755401-742074f0548d') },
     { id: 5, name: 'Sizzling Hungarian Sausage (Solo)', price: 150.00, category: 'SOLO MEALS', image_url: IMG('1544025162-d76694265947') },
     { id: 6, name: 'Pork Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1604908176997-125f25cc6f3d') },
     { id: 7, name: 'Chicken Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: IMG('1626645738196-c2a7c87a8f58') },
-    { id: 8, name: 'Fried Chicken Barbecue (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1598515214211-89d3c73ae83b') },
+    { id: 8, name: 'Fried Chicken Barbecue (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1626645738196-c2a7c87a8f58') },
     { id: 9, name: 'Chicken Ala King (Solo)', price: 120.00, category: 'SOLO MEALS', image_url: IMG('1604908176997-125f25cc6f3d') },
     { id: 10, name: 'Chicken Inasal (Solo)', price: 140.00, category: 'SOLO MEALS', image_url: IMG('1598103442097-8b74394b95c6') },
     { id: 11, name: 'Fish Fillet (Solo)', price: 99.00, category: 'SOLO MEALS', image_url: IMG('1519708227418-c8fd9a32b7a2') },
@@ -121,14 +125,14 @@ let defaultMenu = [
     { id: 17, name: 'Fish Fillet Platter', price: 225.00, category: 'PLATTERS', image_url: IMG('1519708227418-c8fd9a32b7a2') },
     { id: 18, name: 'Sinigang na Baboy Platter', price: 350.00, category: 'PLATTERS', image_url: IMG('1547592166-23ac45744acd') },
     { id: 19, name: 'Sizzling Sisig Platter', price: 185.00, category: 'PLATTERS', image_url: IMG('1555939594-58d7cb561ad1') },
-    { id: 20, name: 'Lumpia Shanghai Platter', price: 180.00, category: 'PLATTERS', image_url: IMG('1606491956689-2ea866880c84') },
+    { id: 20, name: 'Lumpia Shanghai Platter', price: 180.00, category: 'PLATTERS', image_url: IMG('1544025162-d76694265947') },
     { id: 21, name: 'Liempo Platter', price: 320.00, category: 'PLATTERS', image_url: IMG('1529193591184-b1d58069ecdd') },
-    { id: 22, name: 'Tinolang Manok Platter', price: 330.00, category: 'PLATTERS', image_url: IMG('1604908176997-125f25cc6f3d') },
+    { id: 22, name: 'Tinolang Manok Platter', price: 330.00, category: 'PLATTERS', image_url: IMG('1547592166-23ac45744acd') },
     { id: 23, name: 'Buffalo Wings Platter', price: 330.00, category: 'PLATTERS', image_url: IMG('1608039755401-742074f0548d') },
-    { id: 24, name: 'Fried Chicken Barbecue Platter', price: 350.00, category: 'PLATTERS', image_url: IMG('1598515214211-89d3c73ae83b') },
+    { id: 24, name: 'Fried Chicken Barbecue Platter', price: 350.00, category: 'PLATTERS', image_url: IMG('1626645738196-c2a7c87a8f58') },
     { id: 25, name: 'Beef Steak Platter', price: 250.00, category: 'PLATTERS', image_url: IMG('1546069901-ba9599a7e63c') },
     { id: 26, name: 'Chopsuey Platter', price: 270.00, category: 'PLATTERS', image_url: IMG('1512621776951-a57141f2eefd') },
-    { id: 27, name: 'Bam-e Platter', price: 270.00, category: 'PLATTERS', image_url: IMG('1585032226651-759b368d7246') },
+    { id: 27, name: 'Bam-e Platter', price: 270.00, category: 'PLATTERS', image_url: IMG('1569718212165-3a8278d5f624') },
     { id: 28, name: 'Lomi Platter', price: 200.00, category: 'PLATTERS', image_url: IMG('1569718212165-3a8278d5f624') },
     { id: 29, name: 'Rice Platter (Add-On)', price: 150.00, category: 'PLATTERS', image_url: IMG('1516684732162-798a0062be99') },
 
@@ -150,26 +154,76 @@ let defaultMenu = [
     { id: 42, name: 'Matcha Latte', price: 60.00, category: 'DRINKS', image_url: IMG('1515823064-d6e0c04616a7') },
     { id: 43, name: 'Citrus Tea (Hot / Healthy Option)', price: 59.00, category: 'DRINKS', image_url: IMG('1576092768241-dec231879fc3') },
     { id: 44, name: 'Citrus Tea (Iced / Healthy Option)', price: 59.00, category: 'DRINKS', image_url: IMG('1556679343-c7306c1976bc') },
-    { id: 45, name: 'Mango Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1546173159-315724a31696') },
-    { id: 46, name: 'Mango Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1546173159-315724a31696') },
-    { id: 47, name: 'Avocado Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1623065422902-30a2d299bbe4') },
-    { id: 48, name: 'Avocado Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1623065422902-30a2d299bbe4') },
-    { id: 49, name: 'Cookies & Cream Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1572490122747-3968b75cc699') },
-    { id: 50, name: 'Cookies & Cream Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1572490122747-3968b75cc699') },
-    { id: 51, name: 'Buko Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1553530666-ba11a7da3888') },
-    { id: 52, name: 'Buko Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1553530666-ba11a7da3888') },
-    { id: 53, name: 'Vanilla Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: IMG('1579954115545-a95591f28bfc') },
-    { id: 54, name: 'Vanilla Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: IMG('1579954115545-a95591f28bfc') },
-    { id: 55, name: 'Coffee Crumble Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: '/images/coffee-crumble-shake.jpg' },
-    { id: 56, name: 'Coffee Crumble Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: '/images/coffee-crumble-shake.jpg' },
+    { id: 45, name: 'Mango Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 46, name: 'Mango Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 47, name: 'Avocado Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 48, name: 'Avocado Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 49, name: 'Cookies & Cream Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 50, name: 'Cookies & Cream Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 51, name: 'Buko Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 52, name: 'Buko Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 53, name: 'Vanilla Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 54, name: 'Vanilla Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 55, name: 'Coffee Crumble Milkshake (Small)', price: 49.00, category: 'DRINKS', image_url: SHAKE },
+    { id: 56, name: 'Coffee Crumble Milkshake (Large)', price: 59.00, category: 'DRINKS', image_url: SHAKE },
     { id: 57, name: 'Iced Tea Pitcher', price: 110.00, category: 'DRINKS', image_url: IMG('1556679343-c7306c1976bc') },
     { id: 58, name: 'Cucumber Lemonade Pitcher', price: 110.00, category: 'DRINKS', image_url: IMG('1513558161293-cdaf765ed2fd') },
     { id: 59, name: 'Mismo', price: 30.00, category: 'DRINKS', image_url: IMG('1622483767028-3f66f32aef97') },
-    { id: 60, name: 'Softdrinks in Can', price: 55.00, category: 'DRINKS', image_url: IMG('1581006852262-e4307cf6283a') },
+    { id: 60, name: 'Softdrinks in Can', price: 55.00, category: 'DRINKS', image_url: IMG('1622483767028-3f66f32aef97') },
     { id: 61, name: 'Bottled Water', price: 20.00, category: 'DRINKS', image_url: IMG('1548839140-29a749e1cf4d') }
 ];
 
 const DEFAULT_IMAGE = IMG('1555939594-58d7cb561ad1');
+
+// ELTEO's own menu photos (files live in public/images/). Key = menu item id.
+const MENU_PHOTOS = {
+    1: 'sizzling-pork-sisig.jpg',
+    2: 'sizzling-breaded-porkchop.jpg',
+    3: 'sizzling-burger-steak.jpg',
+    4: 'sizzling-buffalo-wings.jpg',
+    5: 'sizzling-hungarian-sausage.jpg',
+    6: 'pork-ala-king.jpg',
+    7: 'chicken-fillet.jpg',
+    8: 'fried-chicken-barbecue.jpg',
+    11: 'fish-fillet.jpg',
+    12: 'calamares.jpg',
+    13: 'shrimp-tempura.jpg',
+    15: 'calamares-platter.jpg',
+    16: 'shrimp-tempura-platter.jpg',
+    17: 'fish-fillet-platter.jpg',
+    18: 'sinigang-na-baboy-platter.jpg',
+    19: 'sizzling-sisig-platter.jpg',
+    20: 'lumpia-shanghai-platter.jpg',
+    21: 'liempo-platter.jpg',
+    22: 'tinolang-manok-platter.jpg',
+    23: 'buffalo-wings-platter.jpg',
+    24: 'fried-chicken-barbecue.jpg',
+    25: 'beef-steak-platter.jpg',
+    26: 'chopsuey-platter.jpg',
+    27: 'bam-e-platter.jpg',
+    28: 'lomi-platter.jpg',
+    37: 'halo-halo.jpg',
+    38: 'mais-con-yelo.jpg',
+    40: 'cafe-latte.jpg',
+    45: 'mango-milkshake.jpg',
+    46: 'mango-milkshake.jpg',
+    47: 'avocado-milkshake.jpg',
+    48: 'avocado-milkshake.jpg',
+    49: 'cookies-cream-milkshake.jpg',
+    50: 'cookies-cream-milkshake.jpg',
+    51: 'buko-milkshake.jpg',
+    52: 'buko-milkshake.jpg',
+    53: 'vanilla-milkshake.jpg',
+    54: 'vanilla-milkshake.jpg',
+    55: 'coffee-crumble-milkshake.jpg',
+    56: 'coffee-crumble-milkshake.jpg',
+    59: 'mismo.jpg',
+    60: 'softdrinks-in-can.jpg',
+    61: 'bottled-water.jpg'
+};
+defaultMenu.forEach(m => {
+    if (MENU_PHOTOS[m.id]) m.image_url = '/images/' + MENU_PHOTOS[m.id];
+});
 
 const validAddons = {
     'Extra Rice (+₱20)': 20.00,
@@ -194,17 +248,22 @@ if (!hasDbConfig) {
             conn.query("ALTER TABLE orders ADD COLUMN payment_method VARCHAR(50) DEFAULT 'Cash / Counter'", () => {});
             conn.query('ALTER TABLE orders ADD COLUMN items_summary TEXT NULL', () => {});
 
-            // Seed menu when empty, or sync image_url if already populated
+            // Use ELTEO's own photos, but never overwrite a photo you set yourself in the admin page
+            Object.entries(MENU_PHOTOS).forEach(([id, file]) => {
+                conn.query(
+                    "UPDATE menu SET image_url = ? WHERE id = ? AND (image_url LIKE 'https://images.unsplash.com/%' OR image_url = '/images/coffee-crumble-shake.jpg')",
+                    ['/images/' + file, Number(id)],
+                    () => {}
+                );
+            });
+
+            // Seed menu ONLY when the table is empty
             conn.query('SELECT COUNT(*) AS cnt FROM menu', (qErr, rows) => {
                 if (!qErr && rows && rows[0].cnt === 0) {
                     const values = defaultMenu.map(m => [m.id, m.name, m.price, m.category, m.image_url]);
                     conn.query('INSERT INTO menu (id, name, price, category, image_url) VALUES ?', [values], (iErr) => {
                         if (iErr) console.error('Menu seed failed:', iErr.message);
                         else console.log("✅ Seeded ELTEO'S official 61-item menu to Cloud MySQL!");
-                    });
-                } else if (!qErr) {
-                    defaultMenu.forEach(m => {
-                        conn.query('UPDATE menu SET image_url = ? WHERE id = ?', [m.image_url, m.id], () => {});
                     });
                 }
                 conn.release();
@@ -460,9 +519,11 @@ app.put('/api/orders/:id/status', requireAdmin, (req, res) => {
     });
 });
 
-// PayMongo Online Payment (Hosted Checkout with GCash/Maya/QRPh/Card + QRPh Intent Fallback)
+// PayMongo QRPh Online Payment (Payment Intent API)
+// Works with individual accounts. The button still returns a "checkout_url",
+// which now opens our own /pay/:orderId page showing the PayMongo QRPh code.
 const paySessions = new Map(); // orderId -> { intentId, qr, amount, table, token, createdAt }
-const hostedSessions = new Map(); // orderId -> { sessionId, lastCheck, paid, createdAt }
+const hostedSessions = new Map(); // orderId -> { sessionId, lastCheck, paid, createdAt } (PayMongo hosted checkout)
 
 setInterval(() => {
     const now = Date.now();
@@ -491,7 +552,7 @@ async function paymongoRequest(pathUrl, method, body, authHeader) {
 }
 
 async function markOrderPaid(orderId) {
-    const label = 'Online QRPh (PAID)';
+    const label = 'Online (PAID)';
     if (isDbConnected) {
         try {
             await db.promise().query('UPDATE orders SET payment_method = ? WHERE id = ?', [label, orderId]);
@@ -553,38 +614,48 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const description = `ELTEO Table ${tableNum} Order #${recordedOrderId} - ${itemsSummary}`.slice(0, 200);
 
     try {
-        // A. PayMongo hosted checkout page with GCash, Maya, QRPh, and Card
-        try {
-            const methods = (process.env.PAYMONGO_METHODS || 'gcash,paymaya,qrph,card')
-                .split(',').map(m => m.trim()).filter(Boolean);
-            const line_items = verifiedItems.map(item => ({
-                currency: 'PHP',
-                amount: Math.max(100, Math.round(item.price * 100)),
-                name: String(item.name).slice(0, 120),
-                quantity: item.quantity
-            }));
-            const session = await paymongoRequest('/checkout_sessions', 'POST', {
-                data: { attributes: {
-                    send_email_receipt: false,
-                    show_description: true,
-                    show_line_items: true,
-                    payment_method_types: methods,
-                    line_items,
-                    description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
-                    success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
-                    cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled`
-                } }
-            }, authHeader);
-            const sessionUrl = session?.data?.attributes?.checkout_url;
-            if (sessionUrl) {
-                hostedSessions.set(String(recordedOrderId), { sessionId: session.data.id, lastCheck: 0, paid: false, createdAt: Date.now() });
-                return res.json({ checkout_url: sessionUrl, orderId: recordedOrderId });
+        // A. PayMongo hosted checkout page: customer is redirected to PayMongo's own site.
+        //    Tries the methods in PAYMONGO_METHODS (default: gcash,paymaya,qrph,card).
+        //    If the account is not allowed to use some of them, it retries with QRPh only.
+        const wanted = (process.env.PAYMONGO_METHODS || 'gcash,paymaya,qrph,card')
+            .split(',').map(m => m.trim()).filter(Boolean);
+        const attempts = [wanted];
+        if (!(wanted.length === 1 && wanted[0] === 'qrph')) attempts.push(['qrph']);
+
+        const line_items = verifiedItems.map(item => ({
+            currency: 'PHP',
+            amount: Math.max(100, Math.round(item.price * 100)),
+            name: String(item.name).slice(0, 120),
+            quantity: item.quantity
+        }));
+
+        for (const methods of attempts) {
+            try {
+                const session = await paymongoRequest('/checkout_sessions', 'POST', {
+                    data: { attributes: {
+                        send_email_receipt: false,
+                        show_description: true,
+                        show_line_items: true,
+                        payment_method_types: methods,
+                        line_items,
+                        description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
+                        success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
+                        cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled`
+                    } }
+                }, authHeader);
+                const sessionUrl = session?.data?.attributes?.checkout_url;
+                if (sessionUrl) {
+                    hostedSessions.set(String(recordedOrderId), { sessionId: session.data.id, lastCheck: 0, paid: false, createdAt: Date.now() });
+                    return res.json({ checkout_url: sessionUrl, orderId: recordedOrderId });
+                }
+            } catch (e) {
+                console.warn(`PayMongo hosted checkout failed for [${methods.join(',')}]:`, e.message, JSON.stringify(e.raw || {}));
             }
-        } catch (e) {
-            console.warn('PayMongo hosted checkout failed, using our own QR page:', e.message, JSON.stringify(e.raw || {}));
         }
+        console.warn('PayMongo hosted checkout not available, using our own QR page.');
 
         // B. Fallback: our own QR page (Payment Intent + QRPh)
+        // 1. Payment Intent
         const intent = await paymongoRequest('/payment_intents', 'POST', {
             data: { attributes: {
                 amount: amountInCentavos,
@@ -596,10 +667,12 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         const intentId = intent.data.id;
         const clientKey = intent.data.attributes.client_key;
 
+        // 2. QRPh Payment Method
         const pm = await paymongoRequest('/payment_methods', 'POST', {
             data: { attributes: { type: 'qrph' } }
         }, authHeader);
 
+        // 3. Attach -> returns the QR code
         const attached = await paymongoRequest(`/payment_intents/${intentId}/attach`, 'POST', {
             data: { attributes: { payment_method: pm.data.id, client_key: clientKey } }
         }, authHeader);
@@ -623,6 +696,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     }
 });
 
+// Asks PayMongo if a hosted checkout session was paid; marks the order as PAID if yes
 async function checkHostedPaid(orderId, authHeader) {
     const s = hostedSessions.get(String(orderId));
     if (!s) return false;
@@ -644,6 +718,7 @@ async function checkHostedPaid(orderId, authHeader) {
     }
 }
 
+// Used by the staff order list: auto-fixes "Unpaid" labels once PayMongo says paid
 async function reconcileHostedPayments(rows) {
     const key = (process.env.PAYMONGO_SECRET_KEY || '').trim();
     if (!key || !Array.isArray(rows)) return;
@@ -654,15 +729,16 @@ async function reconcileHostedPayments(rows) {
         const s = hostedSessions.get(String(o.id));
         if (!s || s.paid) continue;
         if (!String(o.payment_method || '').includes('Unpaid')) continue;
-        if (now - s.lastCheck < 10000) continue;
+        if (now - s.lastCheck < 10000) continue; // at most once every 10s per order
         s.lastCheck = now;
         jobs.push(checkHostedPaid(o.id, authHeader).then(paid => {
-            if (paid) o.payment_method = 'Online QRPh (PAID)';
+            if (paid) o.payment_method = 'Online (PAID)';
         }));
     }
     await Promise.all(jobs);
 }
 
+// The customer page calls this after returning from PayMongo
 app.get('/api/verify-payment/:orderId', orderRateLimiter, async (req, res) => {
     const key = (process.env.PAYMONGO_SECRET_KEY || '').trim();
     if (!key) return res.json({ paid: false });
@@ -678,94 +754,147 @@ setInterval(() => {
     }
 }, 60 * 60 * 1000).unref();
 
-// Payment status (polled by the /pay/:orderId page)
-app.get('/api/pay-status/:orderId', orderRateLimiter, async (req, res) => {
-    const session = paySessions.get(String(req.params.orderId));
-    if (!session) return res.status(404).json({ error: 'Payment session not found or expired' });
+// Payment status (polled by the pay page)
+app.get('/api/pay-status/:orderId', async (req, res) => {
+    const s = paySessions.get(String(req.params.orderId));
+    if (!s || s.token !== req.query.t) return res.status(404).json({ error: 'Payment session not found' });
 
-    const key = (process.env.PAYMONGO_SECRET_KEY || '').trim();
-    const authHeader = 'Basic ' + Buffer.from(key + ':').toString('base64');
+    const PAYMONGO_SECRET_KEY = (process.env.PAYMONGO_SECRET_KEY || '').trim();
+    const authHeader = 'Basic ' + Buffer.from(PAYMONGO_SECRET_KEY + ':').toString('base64');
 
     try {
-        const intent = await paymongoRequest(`/payment_intents/${session.intentId}`, 'GET', null, authHeader);
-        const status = intent?.data?.attributes?.status || 'awaiting_payment_method';
+        const intent = await paymongoRequest(`/payment_intents/${s.intentId}`, 'GET', null, authHeader);
+        const status = intent.data.attributes.status;
         if (status === 'succeeded') {
-            await markOrderPaid(parseInt(req.params.orderId, 10));
+            if (!s.paid) {
+                s.paid = true;
+                await markOrderPaid(parseInt(req.params.orderId, 10));
+            }
+            return res.json({ status: 'paid' });
         }
-        return res.json({ status });
+        // QR expires after 30 minutes
+        if (Date.now() - s.createdAt > 30 * 60 * 1000) return res.json({ status: 'expired' });
+        return res.json({ status: 'pending' });
     } catch (e) {
-        return res.status(502).json({ error: e.message });
+        console.error('pay-status error:', e.message);
+        return res.json({ status: 'pending' });
     }
 });
 
-// Own QR payment page (/pay/:orderId?t=<token>)
-app.get('/pay/:orderId', async (req, res) => {
-    const session = paySessions.get(String(req.params.orderId));
-    if (!session || !req.query.t || req.query.t !== session.token) {
-        return res.status(404).send('Payment session expired or not found. Please place your order again.');
+// Hosted QR payment page
+app.get('/pay/:orderId', (req, res) => {
+    const orderId = String(req.params.orderId);
+    const s = paySessions.get(orderId);
+    if (!s || s.token !== req.query.t) {
+        return res.status(404).send('Payment session expired or not found. Please go back and try again.');
     }
 
-    let qrDataUrl = session.qr;
-    if (!qrDataUrl.startsWith('data:')) {
-        try {
-            qrDataUrl = await QRCode.toDataURL(qrDataUrl, { width: 280, margin: 1 });
-        } catch (e) {
-            return res.status(500).send('Failed to render QR code.');
-        }
-    }
+    const cfg = JSON.stringify({
+        orderId,
+        token: s.token,
+        table: s.table
+    });
 
-    const orderId = parseInt(req.params.orderId, 10);
-    const amountStr = Number(session.amount).toFixed(2);
-    const tableNum = session.table;
-
+    res.set('Cache-Control', 'no-store');
     res.send(`<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>ELTEO'S — Pay Order #${orderId}</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ELTEO — Pay with QRPh</title>
 <style>
-  body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
-  .card { background: #1e293b; border-radius: 16px; padding: 28px; max-width: 380px; width: 100%; text-align: center; box-shadow: 0 20px 40px rgba(0,0,0,.4); }
-  .brand { font-size: 13px; letter-spacing: 2px; color: #f59e0b; font-weight: 700; }
-  .amount { font-size: 32px; font-weight: 800; margin: 10px 0 4px; color: #38bdf8; }
-  .meta { font-size: 13px; color: #94a3b8; margin-bottom: 20px; }
-  .qr-box { background: #ffffff; padding: 14px; border-radius: 12px; display: inline-block; }
-  .qr-box img { display: block; width: 240px; height: 240px; }
-  .status { margin-top: 18px; font-size: 14px; color: #fbbf24; }
-  .paid { color: #4ade80; font-weight: 700; }
-  .btn { display: inline-block; margin-top: 18px; padding: 10px 18px; border-radius: 8px; background: #334155; color: #f8fafc; text-decoration: none; font-size: 14px; }
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0808;color:#fff;font-family:system-ui,Segoe UI,Arial,sans-serif}
+  .card{background:#1a1212;border-radius:20px;padding:28px;max-width:360px;width:90%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+  h1{margin:0 0 4px;font-size:22px}
+  .amt{font-size:34px;font-weight:800;margin:8px 0 16px}
+  .qr{background:#fff;border-radius:14px;padding:12px;display:inline-block}
+  .qr img{width:260px;height:260px;display:block}
+  #msg{margin-top:16px;font-size:15px;color:#ccc}
+  .ok{color:#4ade80!important;font-weight:700}
+  .bad{color:#f87171!important;font-weight:700}
+  a{color:#f87171}
 </style>
 </head>
 <body>
-  <div class="card">
-    <div class="brand">ELTEO'S QR ORDERING</div>
-    <div class="amount">₱${amountStr}</div>
-    <div class="meta">Table ${tableNum} &bull; Order #${orderId}</div>
-    <div class="qr-box"><img src="${qrDataUrl}" alt="QRPh Payment Code" /></div>
-    <div id="status" class="status">Scan with GCash, Maya, or any banking app (QRPh)</div>
-    <a class="btn" href="/?table=${tableNum}">Back to Menu</a>
-  </div>
+<div class="card">
+  <h1>ELTEO — Order #${orderId}</h1>
+  <div>Table ${Number(s.table)}</div>
+  <div class="amt">₱${Number(s.amount).toFixed(2)}</div>
+  <div class="qr"><img id="qrimg" alt="QRPh code"></div>
+  <div id="msg">Scan with GCash, Maya, or any bank app. Waiting for payment...</div>
+  <p><a href="/?table=${Number(s.table)}">Back to menu</a></p>
+</div>
 <script>
-  const statusEl = document.getElementById('status');
+  const CFG = ${cfg};
+  document.getElementById('qrimg').src = ${JSON.stringify(s.qr)};
+  const msg = document.getElementById('msg');
   const timer = setInterval(async () => {
     try {
-      const r = await fetch('/api/pay-status/${orderId}');
-      if (!r.ok) return;
+      const r = await fetch('/api/pay-status/' + CFG.orderId + '?t=' + CFG.token);
       const d = await r.json();
-      if (d.status === 'succeeded') {
+      if (d.status === 'paid') {
         clearInterval(timer);
-        statusEl.innerHTML = '<span class="paid">Payment received! Redirecting...</span>';
-        setTimeout(() => { window.location.href = '/?table=${tableNum}&status=success&orderId=${orderId}'; }, 1200);
+        msg.className = 'ok';
+        msg.textContent = 'Payment received! Redirecting...';
+        setTimeout(() => {
+          location.href = '/?table=' + CFG.table + '&status=success&orderId=' + CFG.orderId;
+        }, 1500);
+      } else if (d.status === 'expired') {
+        clearInterval(timer);
+        msg.className = 'bad';
+        msg.textContent = 'QR expired. Please go back and try again.';
       }
-    } catch (_) {}
+    } catch (e) {}
   }, 3000);
 </script>
 </body>
 </html>`);
 });
 
-// Start Server
+// Admin: cashier confirms a payment (the staff page "Mark as Paid" button)
+app.put('/api/orders/:id/paid', requireAdmin, async (req, res) => {
+    const orderId = parseInt(req.params.id, 10);
+    if (isNaN(orderId)) return res.status(400).json({ error: 'Invalid Order ID' });
+
+    if (!isDbConnected) {
+        const o = inMemoryOrders.find(x => x.id === orderId);
+        if (!o) return res.status(404).json({ error: 'Order not found' });
+        o.payment_method = String(o.payment_method).replace('Unverified', 'PAID').replace('Unpaid', 'PAID');
+        return res.json({ message: 'Marked as paid' });
+    }
+    try {
+        const [r] = await db.promise().query(
+            "UPDATE orders SET payment_method = REPLACE(REPLACE(payment_method, 'Unverified', 'PAID'), 'Unpaid', 'PAID') WHERE id = ?",
+            [orderId]
+        );
+        if (r.affectedRows === 0) return res.status(404).json({ error: 'Order not found' });
+        res.json({ message: 'Marked as paid' });
+    } catch (e) {
+        console.error('Mark paid failed:', e.message);
+        res.status(500).json({ error: 'Failed to update payment' });
+    }
+});
+
+// QR Code Generator Route
+app.get('/qr/:tableNumber', async (req, res) => {
+    const tableNumber = Math.min(99, Math.max(1, parseInt(req.params.tableNumber, 10) || 1));
+    const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
+    const targetUrl = `${baseUrl}/?table=${tableNumber}`;
+
+    try {
+        const qrBuffer = await QRCode.toBuffer(targetUrl);
+        res.type('png');
+        res.send(qrBuffer);
+    } catch (err) {
+        console.error('QR Generation Error:', err);
+        res.status(500).send('Error generating QR Code');
+    }
+});
+
 app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://0.0.0.0:${PORT}`);
+    const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
+    console.log(`\n==================================================`);
+    console.log(`ELTEO Server running locally on: http://localhost:${PORT}`);
+    console.log(`Live Render Production URL: ${baseUrl}`);
+    console.log(`==================================================\n`);
 });
