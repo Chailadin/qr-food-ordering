@@ -545,7 +545,7 @@
                     <div>
                         <span style="background: var(--crimson); color: #fff; font-size: 10px; font-weight: 800; padding: 4px 10px; border-radius: 6px;">ELTEO SPECIALS</span>
                         <h3 style="font-size: 24px; font-weight: 800; margin-top: 12px;">FAST TABLE SERVICE</h3>
-                        <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Pay via PayMongo, QRPh, GCash, or Maya, or settle cash at the counter.</p>
+                        <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Pay online with PayMongo or settle cash at the counter.</p>
                     </div>
                     <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; font-size: 12px;">
                         <span>Freshly Prepared</span>
@@ -588,15 +588,6 @@
 
             <button type="button" class="btn-crimson" onclick="openQrPhModal()" style="background: #0f766e; margin-bottom: 10px;">
                 SCAN QRPh CODE TO PAY
-            </button>
-
-            <!-- Manual GCash / Maya (shown only if the numbers are set in Render Environment) -->
-            <button type="button" class="btn-crimson" id="gcash-btn" onclick="payManual('gcash')" style="display: none; background: #0070f3; margin-bottom: 10px;">
-                PAY WITH GCASH
-            </button>
-
-            <button type="button" class="btn-crimson" id="maya-btn" onclick="payManual('maya')" style="display: none; background: #059669; margin-bottom: 10px;">
-                PAY WITH MAYA
             </button>
 
             <button type="button" class="btn-crimson" onclick="submitOrder()" style="margin-bottom: 10px;">
@@ -882,20 +873,6 @@
             document.getElementById('app-container').style.display = 'block';
             document.getElementById('table-display').innerText = `Table ${tableNumber}`;
             fetchMenu();
-            loadManualMethods();
-        }
-
-        // Show the GCash / Maya buttons only if the owner set the numbers in Render Environment
-        function loadManualMethods() {
-            fetch('/api/manual-methods')
-                .then(res => res.json())
-                .then(data => {
-                    const gcash = document.getElementById('gcash-btn');
-                    const maya = document.getElementById('maya-btn');
-                    if (gcash) gcash.style.display = data.gcash ? 'block' : 'none';
-                    if (maya) maya.style.display = data.maya ? 'block' : 'none';
-                })
-                .catch(() => {});
         }
 
         function fetchMenu() {
@@ -1224,56 +1201,6 @@
                 alert('Payment gateway connection error.');
                 btn.disabled = false;
                 btn.innerText = PAYMONGO_BTN_LABEL;
-            }
-        }
-
-        // Manual GCash / Maya: the customer sends money to the owner's number,
-        // the cashier checks the SMS/app and marks the order as paid.
-        async function payManual(method) {
-            const items = Object.values(cart);
-            if (!items.length) return;
-
-            const btn = document.getElementById(method + '-btn');
-            const originalText = btn ? btn.innerText : '';
-            if (btn) {
-                btn.disabled = true;
-                btn.innerText = 'Please wait...';
-            }
-
-            const totalAmt = items.reduce((s, i) => s + (i.price * i.quantity), 0);
-            const parsedTable = parseInt(tableNumber, 10) || 1;
-            const label = method === 'maya' ? 'Maya' : 'GCash';
-
-            localStorage.setItem('elteo_pending_order', JSON.stringify({
-                table: parsedTable,
-                items: items,
-                total: totalAmt,
-                paymentMethod: `${label} (Manual) - waiting for cashier confirmation`
-            }));
-
-            try {
-                const res = await fetch('/api/create-manual-payment', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ items, table_number: parsedTable, method })
-                });
-                const data = await res.json();
-
-                if (res.ok && data.checkout_url) {
-                    window.location.href = data.checkout_url;
-                } else {
-                    alert(data.error || 'Could not start the payment.');
-                    if (btn) {
-                        btn.disabled = false;
-                        btn.innerText = originalText;
-                    }
-                }
-            } catch (err) {
-                alert('Connection error. Please try again.');
-                if (btn) {
-                    btn.disabled = false;
-                    btn.innerText = originalText;
-                }
             }
         }
 
