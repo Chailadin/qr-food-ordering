@@ -555,15 +555,50 @@ async function markOrderPaid(orderId) {
     const label = 'Online (PAID)';
     if (isDbConnected) {
         try {
-            await db.promise().query('UPDATE orders SET payment_method = ? WHERE id = ?', [label, orderId]);
+            await db.promise().query(
+                "UPDATE orders SET payment_method = ?, status = IF(status = 'Awaiting Payment', 'Pending', status) WHERE id = ?",
+                [label, orderId]
+            );
         } catch (e) {
             console.error('markOrderPaid failed:', e.message);
         }
     } else {
         const o = inMemoryOrders.find(x => x.id === orderId);
-        if (o) o.payment_method = label;
+        if (o) {
+            o.payment_method = label;
+            if (o.status === 'Awaiting Payment') o.status = 'Pending';
+        }
     }
 }
+
+// Cancels an online order that was never paid
+async function cancelAwaitingOrder(orderId) {
+    if (isDbConnected) {
+        try {
+            await db.promise().query("UPDATE orders SET status = 'Cancelled' WHERE id = ? AND status = 'Awaiting Payment'", [orderId]);
+        } catch (e) {
+            console.error('cancelAwaitingOrder failed:', e.message);
+        }
+    } else {
+        const o = inMemoryOrders.find(x => x.id === orderId);
+        if (o && o.status === 'Awaiting Payment') o.status = 'Cancelled';
+    }
+}
+
+// Online orders that were never paid are cancelled automatically after 60 minutes
+setInterval(async () => {
+    if (isDbConnected) {
+        try {
+            await db.promise().query("UPDATE orders SET status = 'Cancelled' WHERE status = 'Awaiting Payment' AND created_at < (NOW() - INTERVAL 60 MINUTE)");
+        } catch (e) {
+            console.error('auto-cancel failed:', e.message);
+        }
+    }
+    const cutoff = Date.now() - 60 * 60 * 1000;
+    inMemoryOrders.forEach(o => {
+        if (o.status === 'Awaiting Payment' && new Date(o.created_at).getTime() < cutoff) o.status = 'Cancelled';
+    });
+}, 10 * 60 * 1000).unref();
 
 app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const { items, table_number } = req.body;
@@ -589,7 +624,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         try {
             const [result] = await db.promise().query(
                 'INSERT INTO orders (table_number, total_amount, payment_method, items_summary, status) VALUES (?, ?, ?, ?, ?)',
-                [tableNum, verifiedTotal, 'Online (Unpaid)', itemsSummary, 'Pending']
+                [tableNum, verifiedTotal, 'Online (Unpaid)', itemsSummary, 'Awaiting Payment']
             );
             recordedOrderId = result.insertId;
         } catch (e) {
@@ -603,7 +638,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
             total_amount: verifiedTotal,
             payment_method: 'Online (Unpaid)',
             items_summary: itemsSummary,
-            status: 'Pending',
+            status: 'Awaiting Payment',
             created_at: new Date()
         });
     }
@@ -617,6 +652,7 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         // A. PayMongo hosted checkout page: customer is redirected to PayMongo's own site.
         //    Tries the methods in PAYMONGO_METHODS (default: gcash,paymaya,qrph,card).
         //    If the account is not allowed to use some of them, it retries with QRPh only.
+        const cancelToken = crypto.randomBytes(16).toString('hex');
         const wanted = (process.env.PAYMONGO_METHODS || 'gcash,paymaya,qrph,card')
             .split(',').map(m => m.trim()).filter(Boolean);
         const attempts = [wanted];
@@ -640,13 +676,13 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
                         line_items,
                         description: `ELTEO Table ${tableNum} Order #${recordedOrderId}`,
                         success_url: `${baseUrl}/?table=${tableNum}&status=success&orderId=${recordedOrderId}`,
-                        cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled`
+                        cancel_url: `${baseUrl}/?table=${tableNum}&status=cancelled&orderId=${recordedOrderId}`
                     } }
                 }, authHeader);
                 const sessionUrl = session?.data?.attributes?.checkout_url;
                 if (sessionUrl) {
-                    hostedSessions.set(String(recordedOrderId), { sessionId: session.data.id, lastCheck: 0, paid: false, createdAt: Date.now() });
-                    return res.json({ checkout_url: sessionUrl, orderId: recordedOrderId });
+                    hostedSessions.set(String(recordedOrderId), { sessionId: session.data.id, lastCheck: 0, paid: false, createdAt: Date.now(), cancelToken });
+                    return res.json({ checkout_url: sessionUrl, orderId: recordedOrderId, cancelToken });
                 }
             } catch (e) {
                 console.warn(`PayMongo hosted checkout failed for [${methods.join(',')}]:`, e.message, JSON.stringify(e.raw || {}));
@@ -688,7 +724,8 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
 
         return res.json({
             checkout_url: `${baseUrl}/pay/${recordedOrderId}?t=${token}`,
-            orderId: recordedOrderId
+            orderId: recordedOrderId,
+            cancelToken: token
         });
     } catch (error) {
         console.error('PayMongo QRPh Error:', error.message, JSON.stringify(error.raw || {}));
@@ -732,7 +769,10 @@ async function reconcileHostedPayments(rows) {
         if (now - s.lastCheck < 10000) continue; // at most once every 10s per order
         s.lastCheck = now;
         jobs.push(checkHostedPaid(o.id, authHeader).then(paid => {
-            if (paid) o.payment_method = 'Online (PAID)';
+            if (paid) {
+                o.payment_method = 'Online (PAID)';
+                if (o.status === 'Awaiting Payment') o.status = 'Pending';
+            }
         }));
     }
     await Promise.all(jobs);
@@ -753,6 +793,50 @@ setInterval(() => {
         if (now - h.createdAt > 24 * 60 * 60 * 1000) hostedSessions.delete(id);
     }
 }, 60 * 60 * 1000).unref();
+
+// The customer came back from the payment page without paying (cancel button or Back button)
+app.post('/api/cancel-unpaid/:orderId', orderRateLimiter, async (req, res) => {
+    const id = String(req.params.orderId);
+    const token = String((req.body && req.body.token) || '');
+    const hosted = hostedSessions.get(id);
+    const own = paySessions.get(id);
+    const allowed = token && ((hosted && hosted.cancelToken === token) || (own && own.token === token));
+    if (!allowed) return res.status(403).json({ error: 'Not allowed' });
+
+    const key = (process.env.PAYMONGO_SECRET_KEY || '').trim();
+    if (!key) return res.json({ cancelled: false });
+    const authHeader = 'Basic ' + Buffer.from(key + ':').toString('base64');
+
+    // If the money already arrived, never cancel the order
+    let paid = false;
+    if (hosted) {
+        paid = await checkHostedPaid(id, authHeader);
+    } else if (own) {
+        try {
+            const intent = await paymongoRequest(`/payment_intents/${own.intentId}`, 'GET', null, authHeader);
+            if (intent?.data?.attributes?.status === 'succeeded') {
+                paid = true;
+                await markOrderPaid(parseInt(id, 10));
+            }
+        } catch (e) {
+            console.error('cancel-unpaid check failed:', e.message);
+        }
+    }
+    if (paid) return res.json({ paid: true });
+
+    // Stop that payment page from being paid later, then cancel the order
+    if (hosted) {
+        try {
+            await paymongoRequest(`/checkout_sessions/${hosted.sessionId}/expire`, 'POST', null, authHeader);
+        } catch (e) {
+            console.warn('Could not expire the checkout session:', e.message);
+        }
+    }
+    await cancelAwaitingOrder(parseInt(id, 10));
+    hostedSessions.delete(id);
+    paySessions.delete(id);
+    res.json({ cancelled: true });
+});
 
 // Payment status (polled by the pay page)
 app.get('/api/pay-status/:orderId', async (req, res) => {
@@ -860,11 +944,12 @@ app.put('/api/orders/:id/paid', requireAdmin, async (req, res) => {
         const o = inMemoryOrders.find(x => x.id === orderId);
         if (!o) return res.status(404).json({ error: 'Order not found' });
         o.payment_method = String(o.payment_method).replace('Unverified', 'PAID').replace('Unpaid', 'PAID');
+        if (o.status === 'Awaiting Payment') o.status = 'Pending';
         return res.json({ message: 'Marked as paid' });
     }
     try {
         const [r] = await db.promise().query(
-            "UPDATE orders SET payment_method = REPLACE(REPLACE(payment_method, 'Unverified', 'PAID'), 'Unpaid', 'PAID') WHERE id = ?",
+            "UPDATE orders SET payment_method = REPLACE(REPLACE(payment_method, 'Unverified', 'PAID'), 'Unpaid', 'PAID'), status = IF(status = 'Awaiting Payment', 'Pending', status) WHERE id = ?",
             [orderId]
         );
         if (r.affectedRows === 0) return res.status(404).json({ error: 'Order not found' });

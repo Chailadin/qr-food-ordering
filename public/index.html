@@ -843,10 +843,62 @@
                     localStorage.removeItem('elteo_pending_order');
                 }
                 startOrderTracking();
-            } else if (paymentStatus === 'cancelled') {
-                alert('Online payment was cancelled. You can try again or choose Pay at Counter.');
+            } else {
+                // The customer came back without paying (cancel button or the browser Back button)
+                handleReturnWithoutPayment(paymentStatus === 'cancelled');
             }
         };
+
+        // If the page is restored by the browser Back button, check again
+        window.addEventListener('pageshow', function(e) {
+            if (e.persisted) handleReturnWithoutPayment(false);
+        });
+
+        async function handleReturnWithoutPayment(wasCancelled) {
+            const raw = localStorage.getItem('elteo_pending_order');
+            if (!raw) {
+                if (wasCancelled) alert('Online payment was cancelled. You can try again or choose Pay at Counter.');
+                return;
+            }
+
+            let pending = {};
+            try { pending = JSON.parse(raw) || {}; } catch (e) { pending = {}; }
+            localStorage.removeItem('elteo_pending_order');
+
+            // nothing was started, or it is too old
+            if (!pending.orderId || !pending.cancelToken || Date.now() - (pending.ts || 0) > 2 * 60 * 60 * 1000) return;
+
+            // tell the server: it cancels the unpaid order (or tells us it was paid after all)
+            try {
+                const res = await fetch('/api/cancel-unpaid/' + pending.orderId, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token: pending.cancelToken })
+                });
+                const data = await res.json();
+                if (data.paid) {
+                    activeOrderId = pending.orderId;
+                    showPrintableReceipt({
+                        code: `ELTEO-${pending.orderId}`,
+                        table: pending.table || tableNumber || 1,
+                        items: pending.items || [],
+                        total: pending.total || 0,
+                        paymentMethod: pending.paymentMethod || 'Online (PayMongo / QRPh)'
+                    });
+                    startOrderTracking();
+                    return;
+                }
+            } catch (e) {}
+
+            // not paid: give the cart back so the customer can try again
+            cart = {};
+            (pending.items || []).forEach(i => { if (i && i.key) cart[i.key] = i; });
+            updateCartBar();
+            if (Object.keys(cart).length) reviewOrder();
+            alert(wasCancelled
+                ? 'Online payment was cancelled. Your cart is back: try again or choose Pay at Counter.'
+                : 'The payment was not completed. Your cart is back.');
+        }
 
         function updateQrCode(num) {
             const qrDiv = document.getElementById('qrcode');
@@ -1191,6 +1243,16 @@
                 const data = await res.json();
 
                 if (data.checkout_url) {
+                    // remember the order, so the cart can be restored if the customer comes back without paying
+                    localStorage.setItem('elteo_pending_order', JSON.stringify({
+                        table: parsedTable,
+                        items: items,
+                        total: totalAmt,
+                        paymentMethod: 'Online (PayMongo / QRPh)',
+                        orderId: data.orderId,
+                        cancelToken: data.cancelToken,
+                        ts: Date.now()
+                    }));
                     window.location.href = data.checkout_url;
                 } else {
                     alert(data.error || 'Could not start online payment.');

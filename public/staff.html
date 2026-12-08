@@ -193,6 +193,10 @@
         .badge-completed { background: rgba(16, 185, 129, 0.2); color: #34d399; }
         .badge-cancelled { background: rgba(239, 68, 68, 0.2); color: #f87171; }
 
+        .pay-chip { display: inline-block; padding: 3px 8px; border-radius: 99px; font-size: 10px; font-weight: 800; letter-spacing: 0.4px; margin-left: 6px; }
+        .pay-paid { background: rgba(16, 185, 129, 0.2); color: #34d399; }
+        .pay-unpaid { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+
         .btn-action { border: none; padding: 7px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; color: #fff; cursor: pointer; }
 
         .sold-meals-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
@@ -291,7 +295,7 @@
 
             <div class="kpi-card">
                 <div>
-                    <div class="kpi-title">Daily Income (Sales)</div>
+                    <div class="kpi-title">Daily Income (Paid Sales)</div>
                     <div class="kpi-value" style="color: #34d399;">₱<span id="kpi-revenue">0.00</span></div>
                 </div>
                 <div class="sparkline">
@@ -337,7 +341,7 @@
             <div class="panel-card">
                 <div class="panel-header">
                     <h3>Revenue Breakdown</h3>
-                    <span style="font-size: 12px; color: var(--emerald); font-weight: 700;">PayMongo vs. Cash</span>
+                    <span style="font-size: 12px; color: var(--emerald); font-weight: 700;">Online vs. Cash</span>
                 </div>
 
                 <svg viewBox="0 0 400 120" style="width: 100%; height: 115px; overflow: visible;">
@@ -352,9 +356,10 @@
                     <circle cx="260" cy="40" r="5" fill="#fff" stroke="#ec4899" stroke-width="3"/>
                 </svg>
 
-                <div style="display: flex; justify-content: space-between; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-slate); font-size: 12px;">
-                    <span>Online (PayMongo / QRPh): <strong style="color: var(--cyan-accent);">₱<span id="online-rev">0.00</span></strong></span>
+                <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-slate); font-size: 12px;">
+                    <span>Online (PayMongo / QRPh / E-wallet): <strong style="color: var(--cyan-accent);">₱<span id="online-rev">0.00</span></strong></span>
                     <span>Cash / Counter: <strong style="color: var(--amber);">₱<span id="cash-rev">0.00</span></strong></span>
+                    <span>Awaiting payment: <strong style="color: var(--pink-accent);">₱<span id="unpaid-rev">0.00</span></strong></span>
                 </div>
             </div>
 
@@ -397,6 +402,7 @@
                     <h3>Live Kitchen Queue</h3>
                     <span style="font-size: 12px; color: var(--text-muted);">Auto-refresh 3s</span>
                 </div>
+                <div id="awaiting-container"></div>
                 <div id="orders-container">Loading orders...</div>
             </div>
 
@@ -479,6 +485,50 @@
             localStorage.setItem('elteo_dismissed_orders', JSON.stringify(Array.from(dismissedOrderIds)));
         }
 
+        // ---------------------------------------------------------------
+        // Admin requests. If the server has ADMIN_TOKEN set in Render, it
+        // answers 401 and this page asks for the password once, then
+        // remembers it in this browser. If ADMIN_TOKEN is not set, nothing
+        // changes and no password is asked.
+        // ---------------------------------------------------------------
+        let lastPromptDeclinedAt = 0;
+
+        async function adminFetch(url, options = {}) {
+            const send = () => {
+                const headers = Object.assign({}, options.headers || {});
+                const token = localStorage.getItem('elteo_admin_token');
+                if (token) headers['x-admin-token'] = token;
+                return fetch(url, Object.assign({}, options, { headers }));
+            };
+
+            let res = await send();
+            if (res.status === 401 && Date.now() - lastPromptDeclinedAt > 60000) {
+                const entered = prompt('Enter the admin password:');
+                if (entered) {
+                    localStorage.setItem('elteo_admin_token', entered.trim());
+                    res = await send();
+                } else {
+                    lastPromptDeclinedAt = Date.now();
+                }
+            }
+            return res;
+        }
+
+        // Payment helpers (based on the payment_method text saved with each order)
+        function getPayState(order) {
+            const pm = (order.payment_method || '').toLowerCase();
+            if (pm.includes('unpaid') || pm.includes('unverified')) return 'unpaid';
+            if (pm.includes('paid')) return 'paid';
+            if (pm.includes('cash') || pm.includes('counter')) return 'cash';
+            return 'paid'; // older online orders (PayMongo / QRPh)
+        }
+
+        function isOnlineMethod(order) {
+            const pm = (order.payment_method || '').toLowerCase();
+            return pm.includes('online') || pm.includes('paymongo') || pm.includes('qrph') ||
+                   pm.includes('gcash') || pm.includes('maya');
+        }
+
         function initTheme() {
             const saved = localStorage.getItem('elteo_theme');
             applyTheme(saved === 'light');
@@ -533,6 +583,14 @@
             return defaultFoodPhotos['sizzling'];
         }
 
+        // Sold-meal photo = the photo of the same item in the menu (falls back to a sample photo)
+        function photoForSold(name) {
+            const clean = s => (s || '').replace(/\s*\([^)]*\)\s*/g, '').trim().toLowerCase();
+            const key = clean(name);
+            const match = currentMenuCache.find(m => clean(m.name) === key && m.image_url);
+            return match ? match.image_url : guessPhoto(name);
+        }
+
         function parseSoldItemsFromOrders(orders) {
             const soldMap = new Map();
 
@@ -560,8 +618,13 @@
             try {
                 const [menuRes, ordersRes] = await Promise.all([
                     fetch('/api/menu?t=' + Date.now()),
-                    fetch('/api/orders?t=' + Date.now())
+                    adminFetch('/api/orders?t=' + Date.now())
                 ]);
+
+                if (ordersRes.status === 401) {
+                    document.getElementById('sync-status').innerText = 'Locked • admin password needed (refresh the page)';
+                    return;
+                }
 
                 const menu = await menuRes.json();
                 const orders = await ordersRes.json();
@@ -574,6 +637,7 @@
                 let totalRevenue = 0;
                 let onlineRevenue = 0;
                 let cashRevenue = 0;
+                let unpaidTotal = 0;
                 let completedCount = 0;
                 let preparingCount = 0;
                 let pendingCount = 0;
@@ -581,14 +645,18 @@
                 validOrders.forEach(o => {
                     const amt = Number(o.total_amount) || 0;
                     const st = (o.status || 'Pending').toLowerCase();
-                    const pm = (o.payment_method || '').toLowerCase();
+                    const payState = getPayState(o);
 
                     if (st !== 'cancelled') {
-                        totalRevenue += amt;
-                        if (pm.includes('online') || pm.includes('paymongo') || pm.includes('qrph')) {
-                            onlineRevenue += amt;
+                        if (payState === 'unpaid') {
+                            unpaidTotal += amt;
                         } else {
-                            cashRevenue += amt;
+                            totalRevenue += amt;
+                            if (isOnlineMethod(o)) {
+                                onlineRevenue += amt;
+                            } else {
+                                cashRevenue += amt;
+                            }
                         }
                     }
 
@@ -600,7 +668,10 @@
                 document.getElementById('kpi-revenue').innerText = totalRevenue.toFixed(2);
                 document.getElementById('online-rev').innerText = onlineRevenue.toFixed(2);
                 document.getElementById('cash-rev').innerText = cashRevenue.toFixed(2);
-                document.getElementById('kpi-orders').innerText = validOrders.length;
+                document.getElementById('unpaid-rev').innerText = unpaidTotal.toFixed(2);
+                const awaitingOrders = validOrders.filter(o => (o.status || '').toLowerCase() === 'awaiting payment');
+                const countedOrders = validOrders.length - awaitingOrders.length;
+                document.getElementById('kpi-orders').innerText = countedOrders;
 
                 const soldItems = parseSoldItemsFromOrders(validOrders);
                 const totalMealsSold = soldItems.reduce((sum, item) => sum + item.qty, 0);
@@ -612,7 +683,7 @@
                 } else {
                     soldContainer.innerHTML = soldItems.map(item => `
                         <div class="sold-meal-card">
-                            <img src="${guessPhoto(item.name)}" alt="${item.name}">
+                            <img src="${photoForSold(item.name)}" alt="${item.name}">
                             <div class="sold-meal-name" title="${item.name}">${item.name}</div>
                             <span class="sold-meal-count">${item.qty} sold</span>
                         </div>
@@ -623,7 +694,7 @@
                 document.getElementById('cnt-completed').innerText = completedCount;
                 document.getElementById('cnt-preparing').innerText = preparingCount;
                 document.getElementById('cnt-pending').innerText = pendingCount;
-                document.getElementById('donut-total').innerText = validOrders.length;
+                document.getElementById('donut-total').innerText = countedOrders;
 
                 const pComp = Math.round((completedCount / totalStatusCount) * 100);
                 const pPrep = Math.round((preparingCount / totalStatusCount) * 100);
@@ -636,8 +707,30 @@
                 document.getElementById('status-donut').style.background =
                     `conic-gradient(var(--emerald) 0% ${pComp}%, var(--cyan-accent) ${pComp}% ${pComp + pPrep}%, var(--pink-accent) ${pComp + pPrep}% 100%)`;
 
+                // Online orders that are not paid yet wait here, outside the kitchen queue
+                const awaitingBox = document.getElementById('awaiting-container');
+                awaitingBox.innerHTML = awaitingOrders.length === 0 ? '' :
+                    `<div style="font-size: 12px; font-weight: 800; color: var(--amber); margin-bottom: 8px;">WAITING FOR ONLINE PAYMENT (${awaitingOrders.length})</div>` +
+                    awaitingOrders.map(o => `
+                        <div class="order-row" style="border-style: dashed;">
+                            <div>
+                                <div style="font-size: 14px; font-weight: 800;">
+                                    Order #${o.id} • Table ${o.table_number}
+                                    <span class="pay-chip pay-unpaid">UNPAID</span>
+                                </div>
+                                <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">${o.items_summary || 'Standard Meal Order'}</div>
+                                <div style="font-size: 12px; color: var(--amber); font-weight: 700; margin-top: 2px;">₱${Number(o.total_amount).toFixed(2)} • waiting for the customer to pay</div>
+                            </div>
+                            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                <button type="button" class="btn-action" style="background: #7c3aed;" onclick="markOrderPaid(${o.id})">Mark as Paid</button>
+                                <button type="button" class="btn-action" style="background: #dc2626;" onclick="updateOrderStatus(${o.id}, 'Cancelled')">Cancel</button>
+                            </div>
+                        </div>
+                    `).join('') + '<div style="height: 8px;"></div>';
+
                 const activeOrders = validOrders.filter(o => {
                     const st = (o.status || 'Pending').toLowerCase();
+                    if (st === 'awaiting payment') return false;
                     if (st === 'completed' || st === 'cancelled') return false;
                     if (dismissedOrderIds.has(String(o.id))) return false;
                     return true;
@@ -652,12 +745,22 @@
                 container.innerHTML = activeOrders.map(o => {
                     const st = o.status || 'Pending';
                     const badgeClass = 'badge-' + st.toLowerCase();
+                    const payState = getPayState(o);
+                    const isUnpaid = payState === 'unpaid';
+                    const payChip = isUnpaid
+                        ? '<span class="pay-chip pay-unpaid">UNPAID</span>'
+                        : (payState === 'paid' ? '<span class="pay-chip pay-paid">PAID</span>' : '');
+                    const markPaidBtn = isUnpaid
+                        ? `<button type="button" class="btn-action" style="background: #7c3aed;" onclick="markOrderPaid(${o.id})">Mark as Paid</button>`
+                        : '';
+
                     return `
                         <div class="order-row" id="order-row-${o.id}">
                             <div>
                                 <div style="font-size: 14px; font-weight: 800;">
                                     Order #${o.id} • Table ${o.table_number}
                                     <span class="badge ${badgeClass}" style="margin-left: 6px;">${st}</span>
+                                    ${payChip}
                                 </div>
                                 <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">
                                     ${o.items_summary || 'Standard Meal Order'}
@@ -667,8 +770,9 @@
                                 </div>
                             </div>
                             <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                ${markPaidBtn}
                                 <button type="button" class="btn-action" style="background: #0284c7;" onclick="updateOrderStatus(${o.id}, 'Preparing')">Preparing</button>
-                                <button type="button" class="btn-action" style="background: #059669;" onclick="updateOrderStatus(${o.id}, 'Completed')">Completed</button>
+                                <button type="button" class="btn-action" style="background: #059669;" onclick="updateOrderStatus(${o.id}, 'Completed', ${isUnpaid})">Completed</button>
                                 <button type="button" class="btn-action" style="background: #dc2626;" onclick="updateOrderStatus(${o.id}, 'Cancelled')">Cancel</button>
                             </div>
                         </div>
@@ -680,7 +784,27 @@
             }
         }
 
-        async function updateOrderStatus(orderId, newStatus) {
+        // Cashier confirms that the GCash / Maya / online payment really arrived
+        async function markOrderPaid(orderId) {
+            if (!confirm(`Confirm that the payment for Order #${orderId} was received?`)) return;
+            try {
+                const res = await adminFetch(`/api/orders/${orderId}/paid`, { method: 'PUT' });
+                if (res.ok) {
+                    refreshDashboard();
+                } else {
+                    const data = await res.json().catch(() => ({}));
+                    alert(data.error || 'Could not mark the order as paid.');
+                }
+            } catch (err) {
+                alert('Connection error. Please try again.');
+            }
+        }
+
+        async function updateOrderStatus(orderId, newStatus, isUnpaid) {
+            if (newStatus === 'Completed' && isUnpaid) {
+                if (!confirm(`Order #${orderId} is not paid yet. Complete it anyway?`)) return;
+            }
+
             if (newStatus === 'Completed' || newStatus === 'Cancelled') {
                 dismissedOrderIds.add(String(orderId));
                 saveDismissedOrders();
@@ -689,7 +813,7 @@
             }
 
             try {
-                const res = await fetch(`/api/orders/${orderId}/status`, {
+                const res = await adminFetch(`/api/orders/${orderId}/status`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ status: newStatus })
@@ -767,7 +891,7 @@
             const method = editId ? 'PUT' : 'POST';
 
             try {
-                const res = await fetch(url, {
+                const res = await adminFetch(url, {
                     method,
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ name, price, category, image_url })
@@ -787,9 +911,12 @@
         async function deleteMenuItem(id) {
             if (!confirm('Delete this menu item?')) return;
             try {
-                const res = await fetch(`/api/menu/${id}`, { method: 'DELETE' });
+                const res = await adminFetch(`/api/menu/${id}`, { method: 'DELETE' });
                 if (res.ok) {
                     refreshDashboard();
+                } else {
+                    const data = await res.json().catch(() => ({}));
+                    alert(data.error || 'Failed to delete menu item.');
                 }
             } catch (err) {
                 alert('Failed to delete menu item.');
