@@ -575,7 +575,15 @@
                 <button type="button" onclick="clearCart()" style="background: none; border: none; color: #ff4d6d; font-size: 12px; font-weight: 700; cursor: pointer;">Clear All</button>
             </div>
 
-            <div id="modal-items-list" style="max-height: 260px; overflow-y: auto; margin-bottom: 16px;"></div>
+            <div id="modal-items-list" style="max-height: 240px; overflow-y: auto; margin-bottom: 14px;"></div>
+
+            <div style="margin-bottom: 14px;">
+                <label for="order-notes" style="display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 6px; font-weight: 700;">
+                    SPECIAL INSTRUCTIONS / NOTES (Optional)
+                </label>
+                <input type="text" id="order-notes" maxlength="200" placeholder="e.g., No onions, less ice, spicy..."
+                    style="width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-dark); background: var(--bg-dark); color: var(--text-light); font-size: 13px;">
+            </div>
 
             <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-top: 1px solid var(--border-dark); margin-bottom: 16px;">
                 <span style="color: var(--text-muted); font-weight: 600;">Total Payable</span>
@@ -678,6 +686,7 @@
                             <span>Amount:</span>
                         </div>
                         <div id="rec-items"></div>
+                        <div id="rec-notes" style="font-size: 11px; color: #475569; margin-top: 6px; display: none;"></div>
                         <hr style="border: none; border-top: 1px dashed #cbd5e1; margin: 8px 0;">
                         <div style="display: flex; justify-content: space-between; font-size: 11px; color: #64748b; margin-bottom: 4px;">
                             <span>Subtotal</span>
@@ -796,6 +805,11 @@
             'elteos drinks': 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop'
         };
 
+        function getOrderNotes() {
+            const el = document.getElementById('order-notes');
+            return el ? el.value.trim().slice(0, 200) : '';
+        }
+
         function initTheme() {
             const saved = localStorage.getItem('elteo_theme');
             applyTheme(saved === 'light');
@@ -837,6 +851,7 @@
                         code: `ELTEO-${orderNum}`,
                         table: parsed.table || tableNumber || 1,
                         items: parsed.items || [],
+                        notes: parsed.notes || '',
                         total: parsed.total || 0,
                         paymentMethod: parsed.paymentMethod || 'Online (PayMongo / QRPh)'
                     });
@@ -844,12 +859,10 @@
                 }
                 startOrderTracking();
             } else {
-                // The customer came back without paying (cancel button or the browser Back button)
                 handleReturnWithoutPayment(paymentStatus === 'cancelled');
             }
         };
 
-        // If the page is restored by the browser Back button, check again
         window.addEventListener('pageshow', function(e) {
             if (e.persisted) handleReturnWithoutPayment(false);
         });
@@ -865,10 +878,8 @@
             try { pending = JSON.parse(raw) || {}; } catch (e) { pending = {}; }
             localStorage.removeItem('elteo_pending_order');
 
-            // nothing was started, or it is too old
             if (!pending.orderId || !pending.cancelToken || Date.now() - (pending.ts || 0) > 2 * 60 * 60 * 1000) return;
 
-            // tell the server: it cancels the unpaid order (or tells us it was paid after all)
             try {
                 const res = await fetch('/api/cancel-unpaid/' + pending.orderId, {
                     method: 'POST',
@@ -882,6 +893,7 @@
                         code: `ELTEO-${pending.orderId}`,
                         table: pending.table || tableNumber || 1,
                         items: pending.items || [],
+                        notes: pending.notes || '',
                         total: pending.total || 0,
                         paymentMethod: pending.paymentMethod || 'Online (PayMongo / QRPh)'
                     });
@@ -890,11 +902,14 @@
                 }
             } catch (e) {}
 
-            // not paid: give the cart back so the customer can try again
             cart = {};
             (pending.items || []).forEach(i => { if (i && i.key) cart[i.key] = i; });
             updateCartBar();
-            if (Object.keys(cart).length) reviewOrder();
+            if (Object.keys(cart).length) {
+                reviewOrder();
+                const notesEl = document.getElementById('order-notes');
+                if (notesEl && pending.notes) notesEl.value = pending.notes;
+            }
             alert(wasCancelled
                 ? 'Online payment was cancelled. Your cart is back: try again or choose Pay at Counter.'
                 : 'The payment was not completed. Your cart is back.');
@@ -1104,6 +1119,8 @@
 
         function clearCart() {
             cart = {};
+            const notesEl = document.getElementById('order-notes');
+            if (notesEl) notesEl.value = '';
             updateCartBar();
             closeModal();
         }
@@ -1185,6 +1202,7 @@
 
             const parsedTable = parseInt(tableNumber, 10) || 1;
             const totalAmt = items.reduce((s, i) => s + (i.price * i.quantity), 0);
+            const notes = getOrderNotes();
 
             try {
                 const res = await fetch('/api/orders', {
@@ -1194,6 +1212,7 @@
                         table_number: parsedTable,
                         total_amount: totalAmt,
                         payment_method: 'Online (QRPh Scan)',
+                        notes,
                         items: items
                     })
                 });
@@ -1208,6 +1227,7 @@
                     code: `ELTEO-${orderId}`,
                     table: parsedTable,
                     items: data.verifiedItems || items,
+                    notes,
                     total: data.verifiedTotal || totalAmt,
                     paymentMethod: 'Online (QRPh Scan)'
                 });
@@ -1226,10 +1246,12 @@
 
             const totalAmt = items.reduce((s, i) => s + (i.price * i.quantity), 0);
             const parsedTable = parseInt(tableNumber, 10) || 1;
+            const notes = getOrderNotes();
 
             localStorage.setItem('elteo_pending_order', JSON.stringify({
                 table: parsedTable,
                 items: items,
+                notes,
                 total: totalAmt,
                 paymentMethod: 'Online (PayMongo / QRPh)'
             }));
@@ -1238,15 +1260,15 @@
                 const res = await fetch('/api/create-checkout', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ items, table_number: parsedTable })
+                    body: JSON.stringify({ items, table_number: parsedTable, notes })
                 });
                 const data = await res.json();
 
                 if (data.checkout_url) {
-                    // remember the order, so the cart can be restored if the customer comes back without paying
                     localStorage.setItem('elteo_pending_order', JSON.stringify({
                         table: parsedTable,
                         items: items,
+                        notes,
                         total: totalAmt,
                         paymentMethod: 'Online (PayMongo / QRPh)',
                         orderId: data.orderId,
@@ -1272,6 +1294,7 @@
 
             const parsedTable = parseInt(tableNumber, 10) || 1;
             const totalAmt = items.reduce((s, i) => s + (i.price * i.quantity), 0);
+            const notes = getOrderNotes();
 
             try {
                 const res = await fetch('/api/orders', {
@@ -1280,6 +1303,7 @@
                     body: JSON.stringify({
                         table_number: parsedTable,
                         total_amount: totalAmt,
+                        notes,
                         items: items
                     })
                 });
@@ -1293,6 +1317,7 @@
                     code: `ELTEO-${orderId}`,
                     table: parsedTable,
                     items: data.verifiedItems || items,
+                    notes,
                     total: data.verifiedTotal || totalAmt,
                     paymentMethod: 'Cash / Pay at Counter'
                 });
@@ -1322,6 +1347,17 @@
                     <span>₱ ${(Number(i.price) * i.quantity).toFixed(2)}</span>
                 </div>
             `).join('');
+
+            const notesEl = document.getElementById('rec-notes');
+            if (notesEl) {
+                if (data.notes) {
+                    notesEl.innerText = `Notes: ${data.notes}`;
+                    notesEl.style.display = 'block';
+                } else {
+                    notesEl.innerText = '';
+                    notesEl.style.display = 'none';
+                }
+            }
 
             document.getElementById('receipt-modal').style.display = 'flex';
         }

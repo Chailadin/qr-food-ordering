@@ -99,7 +99,7 @@ const db = mysql.createPool({
 });
 
 // ELTEO'S Official Menu & Add-ons
-const IMG = (id) => `https://images.unsplash.com/photo-${id}?w=500&auto=format&fit=crop`;
+const IMG = (id) => `[https://images.unsplash.com/photo-$](https://images.unsplash.com/photo-$){id}?w=500&auto=format&fit=crop`;
 const SHAKE = IMG('1572490122747-3968b75cc699');
 
 let defaultMenu = [
@@ -234,6 +234,13 @@ const validAddons = {
     'Upgrade to Large Combo': 45.00
 };
 
+function sanitizeNotes(rawNotes) {
+    return String(rawNotes || '')
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 200);
+}
+
 // Connect & Sync ELTEO Menu to Aiven Cloud MySQL
 if (!hasDbConfig) {
     console.warn('⚠️ DB_HOST is not set. Running in Local Fallback Mode (data is lost on restart).');
@@ -248,16 +255,14 @@ if (!hasDbConfig) {
             conn.query("ALTER TABLE orders ADD COLUMN payment_method VARCHAR(50) DEFAULT 'Cash / Counter'", () => {});
             conn.query('ALTER TABLE orders ADD COLUMN items_summary TEXT NULL', () => {});
 
-            // Use ELTEO's own photos, but never overwrite a photo you set yourself in the admin page
             Object.entries(MENU_PHOTOS).forEach(([id, file]) => {
                 conn.query(
-                    "UPDATE menu SET image_url = ? WHERE id = ? AND (image_url LIKE 'https://images.unsplash.com/%' OR image_url = '/images/coffee-crumble-shake.jpg')",
+                    "UPDATE menu SET image_url = ? WHERE id = ? AND (image_url LIKE '[https://images.unsplash.com/](https://images.unsplash.com/)%' OR image_url = '/images/coffee-crumble-shake.jpg')",
                     ['/images/' + file, Number(id)],
                     () => {}
                 );
             });
 
-            // Seed menu ONLY when the table is empty
             conn.query('SELECT COUNT(*) AS cnt FROM menu', (qErr, rows) => {
                 if (!qErr && rows && rows[0].cnt === 0) {
                     const values = defaultMenu.map(m => [m.id, m.name, m.price, m.category, m.image_url]);
@@ -273,7 +278,7 @@ if (!hasDbConfig) {
 }
 
 // Server-side Price Verification & Summary Builder
-async function calculateVerifiedOrder(items) {
+async function calculateVerifiedOrder(items, rawNotes = '') {
     let menuMap = new Map(defaultMenu.map(m => [m.id, m]));
 
     if (isDbConnected) {
@@ -326,14 +331,21 @@ async function calculateVerifiedOrder(items) {
         summaryParts.push(`${qty}x ${itemLabel}`);
     }
 
+    const cleanNotes = sanitizeNotes(rawNotes);
+    let itemsSummary = summaryParts.join(', ');
+    if (cleanNotes) {
+        itemsSummary = itemsSummary ? `${itemsSummary} | Notes: ${cleanNotes}` : `Notes: ${cleanNotes}`;
+    }
+
     return {
         verifiedTotal: Number(verifiedTotal.toFixed(2)),
         verifiedItems,
-        itemsSummary: summaryParts.join(', ')
+        itemsSummary,
+        notes: cleanNotes
     };
 }
 
-// Menu Routes (Read is public; Create, Update, Delete need admin if ADMIN_TOKEN is set)
+// Menu Routes
 app.get('/api/menu', (req, res) => {
     if (!isDbConnected) return res.json(defaultMenu);
     db.query('SELECT * FROM menu ORDER BY id ASC', (err, results) => {
@@ -450,12 +462,11 @@ app.post('/api/orders', orderRateLimiter, async (req, res) => {
     const items = req.body.items;
     const payMethod = String(req.body.payment_method || 'Cash / Pay at Counter').slice(0, 50);
 
-    // Never trust the client total: always rebuild it from server prices
     if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'Cart is empty' });
     }
 
-    const verified = await calculateVerifiedOrder(items);
+    const verified = await calculateVerifiedOrder(items, req.body.notes);
     if (verified.verifiedTotal <= 0) {
         return res.status(400).json({ error: 'Invalid order total.' });
     }
@@ -519,11 +530,9 @@ app.put('/api/orders/:id/status', requireAdmin, (req, res) => {
     });
 });
 
-// PayMongo QRPh Online Payment (Payment Intent API)
-// Works with individual accounts. The button still returns a "checkout_url",
-// which now opens our own /pay/:orderId page showing the PayMongo QRPh code.
-const paySessions = new Map(); // orderId -> { intentId, qr, amount, table, token, createdAt }
-const hostedSessions = new Map(); // orderId -> { sessionId, lastCheck, paid, createdAt } (PayMongo hosted checkout)
+// PayMongo QRPh Online Payment
+const paySessions = new Map();
+const hostedSessions = new Map();
 
 setInterval(() => {
     const now = Date.now();
@@ -533,7 +542,7 @@ setInterval(() => {
 }, 10 * 60 * 1000).unref();
 
 async function paymongoRequest(pathUrl, method, body, authHeader) {
-    const r = await fetch('https://api.paymongo.com/v1' + pathUrl, {
+    const r = await fetch('[https://api.paymongo.com/v1](https://api.paymongo.com/v1)' + pathUrl, {
         method,
         headers: {
             'Content-Type': 'application/json',
@@ -571,7 +580,6 @@ async function markOrderPaid(orderId) {
     }
 }
 
-// Cancels an online order that was never paid
 async function cancelAwaitingOrder(orderId) {
     if (isDbConnected) {
         try {
@@ -585,7 +593,6 @@ async function cancelAwaitingOrder(orderId) {
     }
 }
 
-// Online orders that were never paid are cancelled automatically after 60 minutes
 setInterval(async () => {
     if (isDbConnected) {
         try {
@@ -601,14 +608,14 @@ setInterval(async () => {
 }, 10 * 60 * 1000).unref();
 
 app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
-    const { items, table_number } = req.body;
+    const { items, table_number, notes } = req.body;
     const tableNum = Math.min(99, Math.max(1, parseInt(table_number, 10) || 1));
 
     if (!items || !Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'Cart is empty' });
     }
 
-    const { verifiedTotal, verifiedItems, itemsSummary } = await calculateVerifiedOrder(items);
+    const { verifiedTotal, verifiedItems, itemsSummary } = await calculateVerifiedOrder(items, notes);
     if (verifiedTotal <= 0) {
         return res.status(400).json({ error: 'Invalid order total' });
     }
@@ -649,9 +656,6 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     const description = `ELTEO Table ${tableNum} Order #${recordedOrderId} - ${itemsSummary}`.slice(0, 200);
 
     try {
-        // A. PayMongo hosted checkout page: customer is redirected to PayMongo's own site.
-        //    Tries the methods in PAYMONGO_METHODS (default: gcash,paymaya,qrph,card).
-        //    If the account is not allowed to use some of them, it retries with QRPh only.
         const cancelToken = crypto.randomBytes(16).toString('hex');
         const wanted = (process.env.PAYMONGO_METHODS || 'gcash,paymaya,qrph,card')
             .split(',').map(m => m.trim()).filter(Boolean);
@@ -690,8 +694,6 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         }
         console.warn('PayMongo hosted checkout not available, using our own QR page.');
 
-        // B. Fallback: our own QR page (Payment Intent + QRPh)
-        // 1. Payment Intent
         const intent = await paymongoRequest('/payment_intents', 'POST', {
             data: { attributes: {
                 amount: amountInCentavos,
@@ -703,12 +705,10 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
         const intentId = intent.data.id;
         const clientKey = intent.data.attributes.client_key;
 
-        // 2. QRPh Payment Method
         const pm = await paymongoRequest('/payment_methods', 'POST', {
             data: { attributes: { type: 'qrph' } }
         }, authHeader);
 
-        // 3. Attach -> returns the QR code
         const attached = await paymongoRequest(`/payment_intents/${intentId}/attach`, 'POST', {
             data: { attributes: { payment_method: pm.data.id, client_key: clientKey } }
         }, authHeader);
@@ -733,7 +733,6 @@ app.post('/api/create-checkout', orderRateLimiter, async (req, res) => {
     }
 });
 
-// Asks PayMongo if a hosted checkout session was paid; marks the order as PAID if yes
 async function checkHostedPaid(orderId, authHeader) {
     const s = hostedSessions.get(String(orderId));
     if (!s) return false;
@@ -755,7 +754,6 @@ async function checkHostedPaid(orderId, authHeader) {
     }
 }
 
-// Used by the staff order list: auto-fixes "Unpaid" labels once PayMongo says paid
 async function reconcileHostedPayments(rows) {
     const key = (process.env.PAYMONGO_SECRET_KEY || '').trim();
     if (!key || !Array.isArray(rows)) return;
@@ -766,7 +764,7 @@ async function reconcileHostedPayments(rows) {
         const s = hostedSessions.get(String(o.id));
         if (!s || s.paid) continue;
         if (!String(o.payment_method || '').includes('Unpaid')) continue;
-        if (now - s.lastCheck < 10000) continue; // at most once every 10s per order
+        if (now - s.lastCheck < 10000) continue;
         s.lastCheck = now;
         jobs.push(checkHostedPaid(o.id, authHeader).then(paid => {
             if (paid) {
@@ -778,7 +776,6 @@ async function reconcileHostedPayments(rows) {
     await Promise.all(jobs);
 }
 
-// The customer page calls this after returning from PayMongo
 app.get('/api/verify-payment/:orderId', orderRateLimiter, async (req, res) => {
     const key = (process.env.PAYMONGO_SECRET_KEY || '').trim();
     if (!key) return res.json({ paid: false });
@@ -794,7 +791,6 @@ setInterval(() => {
     }
 }, 60 * 60 * 1000).unref();
 
-// The customer came back from the payment page without paying (cancel button or Back button)
 app.post('/api/cancel-unpaid/:orderId', orderRateLimiter, async (req, res) => {
     const id = String(req.params.orderId);
     const token = String((req.body && req.body.token) || '');
@@ -807,7 +803,6 @@ app.post('/api/cancel-unpaid/:orderId', orderRateLimiter, async (req, res) => {
     if (!key) return res.json({ cancelled: false });
     const authHeader = 'Basic ' + Buffer.from(key + ':').toString('base64');
 
-    // If the money already arrived, never cancel the order
     let paid = false;
     if (hosted) {
         paid = await checkHostedPaid(id, authHeader);
@@ -824,7 +819,6 @@ app.post('/api/cancel-unpaid/:orderId', orderRateLimiter, async (req, res) => {
     }
     if (paid) return res.json({ paid: true });
 
-    // Stop that payment page from being paid later, then cancel the order
     if (hosted) {
         try {
             await paymongoRequest(`/checkout_sessions/${hosted.sessionId}/expire`, 'POST', null, authHeader);
@@ -838,7 +832,6 @@ app.post('/api/cancel-unpaid/:orderId', orderRateLimiter, async (req, res) => {
     res.json({ cancelled: true });
 });
 
-// Payment status (polled by the pay page)
 app.get('/api/pay-status/:orderId', async (req, res) => {
     const s = paySessions.get(String(req.params.orderId));
     if (!s || s.token !== req.query.t) return res.status(404).json({ error: 'Payment session not found' });
@@ -856,7 +849,6 @@ app.get('/api/pay-status/:orderId', async (req, res) => {
             }
             return res.json({ status: 'paid' });
         }
-        // QR expires after 30 minutes
         if (Date.now() - s.createdAt > 30 * 60 * 1000) return res.json({ status: 'expired' });
         return res.json({ status: 'pending' });
     } catch (e) {
@@ -865,7 +857,6 @@ app.get('/api/pay-status/:orderId', async (req, res) => {
     }
 });
 
-// Hosted QR payment page
 app.get('/pay/:orderId', (req, res) => {
     const orderId = String(req.params.orderId);
     const s = paySessions.get(orderId);
@@ -935,7 +926,6 @@ app.get('/pay/:orderId', (req, res) => {
 </html>`);
 });
 
-// Admin: cashier confirms a payment (the staff page "Mark as Paid" button)
 app.put('/api/orders/:id/paid', requireAdmin, async (req, res) => {
     const orderId = parseInt(req.params.id, 10);
     if (isNaN(orderId)) return res.status(400).json({ error: 'Invalid Order ID' });
@@ -963,7 +953,7 @@ app.put('/api/orders/:id/paid', requireAdmin, async (req, res) => {
 // QR Code Generator Route
 app.get('/qr/:tableNumber', async (req, res) => {
     const tableNumber = Math.min(99, Math.max(1, parseInt(req.params.tableNumber, 10) || 1));
-    const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
+    const baseUrl = process.env.BASE_URL || '[https://qr-food-ordering-app.onrender.com](https://qr-food-ordering-app.onrender.com)';
     const targetUrl = `${baseUrl}/?table=${tableNumber}`;
 
     try {
@@ -977,7 +967,7 @@ app.get('/qr/:tableNumber', async (req, res) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-    const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
+    const baseUrl = process.env.BASE_URL || '[https://qr-food-ordering-app.onrender.com](https://qr-food-ordering-app.onrender.com)';
     console.log(`\n==================================================`);
     console.log(`ELTEO Server running locally on: http://localhost:${PORT}`);
     console.log(`Live Render Production URL: ${baseUrl}`);
