@@ -99,7 +99,7 @@ const db = mysql.createPool({
 });
 
 // ELTEO'S Official Menu & Add-ons
-const IMG = (id) => `[https://images.unsplash.com/photo-$](https://images.unsplash.com/photo-$){id}?w=500&auto=format&fit=crop`;
+const IMG = (id) => `https://images.unsplash.com/photo-${id}?w=500&auto=format&fit=crop`;
 const SHAKE = IMG('1572490122747-3968b75cc699');
 
 let defaultMenu = [
@@ -257,7 +257,7 @@ if (!hasDbConfig) {
 
             Object.entries(MENU_PHOTOS).forEach(([id, file]) => {
                 conn.query(
-                    "UPDATE menu SET image_url = ? WHERE id = ? AND (image_url LIKE '[https://images.unsplash.com/](https://images.unsplash.com/)%' OR image_url = '/images/coffee-crumble-shake.jpg')",
+                    "UPDATE menu SET image_url = ? WHERE id = ? AND (image_url LIKE 'https://images.unsplash.com/%' OR image_url = '/images/coffee-crumble-shake.jpg')",
                     ['/images/' + file, Number(id)],
                     () => {}
                 );
@@ -542,7 +542,7 @@ setInterval(() => {
 }, 10 * 60 * 1000).unref();
 
 async function paymongoRequest(pathUrl, method, body, authHeader) {
-    const r = await fetch('[https://api.paymongo.com/v1](https://api.paymongo.com/v1)' + pathUrl, {
+    const r = await fetch(`https://api.paymongo.com/v1${pathUrl}`, {
         method,
         headers: {
             'Content-Type': 'application/json',
@@ -953,7 +953,7 @@ app.put('/api/orders/:id/paid', requireAdmin, async (req, res) => {
 // QR Code Generator Route
 app.get('/qr/:tableNumber', async (req, res) => {
     const tableNumber = Math.min(99, Math.max(1, parseInt(req.params.tableNumber, 10) || 1));
-    const baseUrl = process.env.BASE_URL || '[https://qr-food-ordering-app.onrender.com](https://qr-food-ordering-app.onrender.com)';
+    const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
     const targetUrl = `${baseUrl}/?table=${tableNumber}`;
 
     try {
@@ -967,7 +967,7 @@ app.get('/qr/:tableNumber', async (req, res) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-    const baseUrl = process.env.BASE_URL || '[https://qr-food-ordering-app.onrender.com](https://qr-food-ordering-app.onrender.com)';
+    const baseUrl = process.env.BASE_URL || 'https://qr-food-ordering-app.onrender.com';
     console.log(`\n==================================================`);
     console.log(`ELTEO Server running locally on: http://localhost:${PORT}`);
     console.log(`Live Render Production URL: ${baseUrl}`);
